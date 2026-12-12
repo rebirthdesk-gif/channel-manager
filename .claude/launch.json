@@ -1,0 +1,19 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "channel-manager",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "server/main.ts"
+      ],
+      "port": 8787
+    },
+    {
+      "name": "pages-site",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "8790", "--bind", "127.0.0.1", "--directory", "site"],
+      "port": 8790
+    }
+  ]
+}
