@@ -6,7 +6,7 @@ import { extname, isAbsolute } from 'node:path';
 import { db } from './db.ts';
 import { int, isArray, isRecord, optStr, rec, records, str } from './json.ts';
 import { NO_TIKTOK_OPTIONS, PUBLISHERS, type Platform, type PublishContext, type TikTokOptions } from './publishers.ts';
-import { autoRetryDue, usesNativeSchedule } from './schedule.ts';
+import { autoRetryDue, parseSqliteUtc, usesNativeSchedule } from './schedule.ts';
 
 export const PRIVACY: Record<Platform, readonly string[]> = {
   youtube: ['private', 'unlisted', 'public'],
@@ -169,6 +169,20 @@ function parseTikTokOptions(u: unknown): Partial<TikTokOptions> {
   return out;
 }
 
+/** Failed Instagram targets try again by themselves (see autoRetryDue); a human Retry is the last resort. Returns how many. */
+export function requeueFailed(now: number): number {
+  let n = 0;
+  for (const f of db.prepare("SELECT id, platform, error, attempts, updated_at FROM post_targets WHERE status = 'failed' AND attempts > 0").all()) {
+    const failedAt = parseSqliteUtc(str(f.updated_at, 'updated_at'));
+    if (failedAt !== null && autoRetryDue(str(f.platform, 'platform'), optStr(f.error), int(f.attempts, 0), failedAt, now)) {
+      db.prepare("UPDATE post_targets SET status = 'waiting', error = NULL, updated_at = datetime('now') WHERE id = ?").run(int(f.id));
+      console.log(`[post] target ${int(f.id)} (${str(f.platform, 'platform')}) re-queued automatically after: ${optStr(f.error)}`);
+      n++;
+    }
+  }
+  return n;
+}
+
 let working = false;
 
 /** Publishes the next due target. One at a time keeps uploads and rate limits simple. */
@@ -180,14 +194,7 @@ async function workOnce(): Promise<void> {
     `UPDATE post_targets SET status = 'published', updated_at = datetime('now')
      WHERE status = 'scheduled' AND post_id IN (SELECT id FROM posts WHERE scheduled_at <= ?)`,
   ).run(nowIso);
-  // Failed Instagram targets try again by themselves (see autoRetryDue); a human Retry is the last resort.
-  for (const f of db.prepare("SELECT id, platform, error, attempts, updated_at FROM post_targets WHERE status = 'failed' AND attempts > 0").all()) {
-    const failedAt = Date.parse(`${str(f.updated_at, 'updated_at').replace(' ', 'T')}Z`);
-    if (autoRetryDue(str(f.platform, 'platform'), optStr(f.error), int(f.attempts, 0), failedAt, now)) {
-      db.prepare("UPDATE post_targets SET status = 'waiting', updated_at = datetime('now') WHERE id = ?").run(int(f.id));
-      console.log(`[post] target ${int(f.id)} (${str(f.platform, 'platform')}) re-queued automatically after: ${optStr(f.error)}`);
-    }
-  }
+  requeueFailed(now);
   // Due now, or early when the platform will hold the video until scheduled_at (see schedule.ts).
   const next = db.prepare(
     `SELECT t.id, t.platform, t.account_id, t.privacy, t.options, p.id AS post_id, p.video_path, p.title, p.description, p.tags, p.size_bytes, p.duration_sec, p.scheduled_at

@@ -112,14 +112,14 @@ async function igUploadAndProcess(c: PublishContext, token: string): Promise<str
     uploadError = e instanceof Error ? e.message : String(e);
   }
   c.onProcessing(id);
-  for (let i = 0; ; i++) { // Meta suggests polling about once a minute; allow ~15 minutes
+  for (let i = 0; ; i++) { // poll every 30 s for at most ~10 minutes, so one attempt can't hold the single worker longer
     await sleep(30_000);
     const s = await jsonOrThrow(await fetch(`${GRAPH}/${id}?fields=status_code,status&access_token=${encodeURIComponent(token)}`), 'Instagram status');
     const code = optStr(s.status_code);
     if (code === 'FINISHED') return id;
     if (code === 'ERROR' || code === 'EXPIRED') throw new Error(uploadError ?? `Instagram processing ${code}: ${optStr(s.status) ?? 'no detail'}`);
     if (uploadError && i >= 5) throw new Error(`${uploadError} (still not processed after 3 minutes)`);
-    if (i >= 29) throw new Error('Instagram is still processing after 15 minutes. Use Retry later.');
+    if (i >= 19) throw new Error('Instagram is still processing after 10 minutes. Use Retry later.');
   }
 }
 
@@ -133,7 +133,7 @@ async function instagram(c: PublishContext): Promise<Published> {
   // dead, so start over with a fresh one. Nothing is live until media_publish, so a new attempt can't double-post.
   let id = '';
   let lastError = '';
-  for (let attempt = 1; attempt <= 3 && !id; attempt++) {
+  for (let attempt = 1; attempt <= 2 && !id; attempt++) {
     if (attempt > 1) await sleep(60_000 * attempt);
     try {
       id = await igUploadAndProcess(c, token);
@@ -143,7 +143,7 @@ async function instagram(c: PublishContext): Promise<Published> {
       console.error(`[post] instagram attempt ${attempt} failed: ${lastError}`);
     }
   }
-  if (!id) throw new Error(`${lastError} (3 attempts, each with a fresh container)`);
+  if (!id) throw new Error(`${lastError} (2 attempts, each with a fresh container)`);
   const published = await jsonOrThrow(await fetch(`${GRAPH}/${c.accountId}/media_publish`, {
     method: 'POST', body: new URLSearchParams({ creation_id: id, access_token: token }),
   }), 'Instagram publish');

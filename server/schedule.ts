@@ -22,6 +22,12 @@ export function usesNativeSchedule(platform: string, privacy: string, scheduledA
 // (rupload ProcessingFailedError, a slow container) used to leave the target 'failed' until someone pressed Retry,
 // which put posts live 1-2 days late and, after one Retry session, several at once (posts 12, 13, 21, 23 in Dec 2026).
 // Failed Instagram targets are therefore re-queued automatically, twice, with a growing pause.
+/** SQLite's datetime('now') text ('YYYY-MM-DD HH:MM:SS', UTC) as epoch ms; null when it isn't a valid date. */
+export function parseSqliteUtc(text: string): number | null {
+  const ms = Date.parse(`${text.replace(' ', 'T')}Z`);
+  return Number.isNaN(ms) ? null : ms;
+}
+
 export const MAX_AUTO_ATTEMPTS = 3;
 const AUTO_RETRY_DELAY_MS = [10 * 60_000, 30 * 60_000];
 

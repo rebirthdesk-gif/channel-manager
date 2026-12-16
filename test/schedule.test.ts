@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { autoRetryDue, usesNativeSchedule } from '../server/schedule.ts';
+import { autoRetryDue, parseSqliteUtc, usesNativeSchedule } from '../server/schedule.ts';
 
 const now = Date.parse('2026-12-10T12:00:00.000Z');
 const inMin = (m: number): string => new Date(now + m * 60_000).toISOString();
@@ -46,4 +46,10 @@ test('auto retry never touches risky or unrelated failures', () => {
   assert.equal(autoRetryDue('instagram', null, 1, old, now), false);
   assert.equal(autoRetryDue('tiktok', 'TikTok failed', 1, old, now), false);
   assert.equal(autoRetryDue('youtube', 'Instagram upload failed', 1, old, now), false);
+});
+
+test('parseSqliteUtc reads datetime(now) text as UTC and rejects garbage', () => {
+  assert.equal(parseSqliteUtc('2026-12-10 12:00:00'), now);
+  assert.equal(parseSqliteUtc('not a date'), null);
+  assert.equal(parseSqliteUtc(''), null);
 });
