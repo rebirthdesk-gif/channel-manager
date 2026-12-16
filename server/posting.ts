@@ -6,7 +6,7 @@ import { extname, isAbsolute } from 'node:path';
 import { db } from './db.ts';
 import { int, isArray, isRecord, optStr, rec, records, str } from './json.ts';
 import { NO_TIKTOK_OPTIONS, PUBLISHERS, type Platform, type PublishContext, type TikTokOptions } from './publishers.ts';
-import { usesNativeSchedule } from './schedule.ts';
+import { autoRetryDue, usesNativeSchedule } from './schedule.ts';
 
 export const PRIVACY: Record<Platform, readonly string[]> = {
   youtube: ['private', 'unlisted', 'public'],
@@ -114,7 +114,7 @@ export function approvePost(id: number): boolean {
 
 /** Retry failed targets of an approved post. */
 export function retryPost(id: number): number {
-  return Number(db.prepare("UPDATE post_targets SET status = 'waiting', error = NULL, updated_at = datetime('now') WHERE post_id = ? AND status = 'failed'").run(id).changes);
+  return Number(db.prepare("UPDATE post_targets SET status = 'waiting', error = NULL, attempts = 0, updated_at = datetime('now') WHERE post_id = ? AND status = 'failed'").run(id).changes);
 }
 
 /** Only drafts can be deleted; anything already approved may be live on a platform. */
@@ -140,6 +140,13 @@ export function postTargets(): { platform: Platform; account_id: string; name: s
     ...rows('SELECT id, name FROM fb_pages').map((r) => ({ platform: 'facebook' as const, account_id: r.id, name: r.name, privacy: PRIVACY.facebook })),
     ...rows('SELECT id, display_name AS name FROM tt_accounts').map((r) => ({ platform: 'tiktok' as const, account_id: r.id, name: r.name, privacy: PRIVACY.tiktok })),
   ];
+}
+
+/** Target counts per status, for GET /api/health. */
+export function queueStats(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of db.prepare('SELECT status, COUNT(*) AS n FROM post_targets GROUP BY status').all()) out[str(r.status, 'status')] = int(r.n, 0);
+  return out;
 }
 
 // ---------- worker ----------
@@ -173,12 +180,20 @@ async function workOnce(): Promise<void> {
     `UPDATE post_targets SET status = 'published', updated_at = datetime('now')
      WHERE status = 'scheduled' AND post_id IN (SELECT id FROM posts WHERE scheduled_at <= ?)`,
   ).run(nowIso);
+  // Failed Instagram targets try again by themselves (see autoRetryDue); a human Retry is the last resort.
+  for (const f of db.prepare("SELECT id, platform, error, attempts, updated_at FROM post_targets WHERE status = 'failed' AND attempts > 0").all()) {
+    const failedAt = Date.parse(`${str(f.updated_at, 'updated_at').replace(' ', 'T')}Z`);
+    if (autoRetryDue(str(f.platform, 'platform'), optStr(f.error), int(f.attempts, 0), failedAt, now)) {
+      db.prepare("UPDATE post_targets SET status = 'waiting', updated_at = datetime('now') WHERE id = ?").run(int(f.id));
+      console.log(`[post] target ${int(f.id)} (${str(f.platform, 'platform')}) re-queued automatically after: ${optStr(f.error)}`);
+    }
+  }
   // Due now, or early when the platform will hold the video until scheduled_at (see schedule.ts).
   const next = db.prepare(
     `SELECT t.id, t.platform, t.account_id, t.privacy, t.options, p.id AS post_id, p.video_path, p.title, p.description, p.tags, p.size_bytes, p.duration_sec, p.scheduled_at
      FROM post_targets t JOIN posts p ON p.id = t.post_id
      WHERE t.status = 'waiting' AND p.approved_at IS NOT NULL
-     ORDER BY t.id`,
+     ORDER BY COALESCE(p.scheduled_at, ''), t.id`,
   ).all().find((r) => {
     const at = optStr(r.scheduled_at);
     return at === null || at <= nowIso || usesNativeSchedule(str(r.platform, 'platform'), str(r.privacy, 'privacy'), at, now);
@@ -193,22 +208,23 @@ async function workOnce(): Promise<void> {
   };
   const platform = str(next.platform, 'platform');
   if (!isPlatform(platform)) return setStatus('failed', { error: `Unknown platform ${platform}` });
+  db.prepare('UPDATE post_targets SET attempts = attempts + 1 WHERE id = ?').run(targetId);
   setStatus('uploading');
-  const ctx: PublishContext = {
-    accountId: str(next.account_id, 'account_id'),
-    privacy: str(next.privacy, 'privacy'),
-    videoPath: str(next.video_path, 'video_path'),
-    sizeBytes: int(next.size_bytes, 0),
-    durationSec: typeof next.duration_sec === 'number' ? next.duration_sec : null,
-    title: str(next.title, 'title'),
-    description: str(next.description, 'description'),
-    tags: JSON.parse(str(next.tags, 'tags')),
-    publishAt,
-    // Older TikTok drafts have no stored options: interactions off, no disclosure.
-    tiktok: { ...NO_TIKTOK_OPTIONS, ...parseTikTokOptions(next.options) },
-    onProcessing: (remoteId) => setStatus('processing', { remoteId }),
-  };
   try {
+    const ctx: PublishContext = {
+      accountId: str(next.account_id, 'account_id'),
+      privacy: str(next.privacy, 'privacy'),
+      videoPath: str(next.video_path, 'video_path'),
+      sizeBytes: int(next.size_bytes, 0),
+      durationSec: typeof next.duration_sec === 'number' ? next.duration_sec : null,
+      title: str(next.title, 'title'),
+      description: str(next.description, 'description'),
+      tags: JSON.parse(str(next.tags, 'tags')),
+      publishAt,
+      // Older TikTok drafts have no stored options: interactions off, no disclosure.
+      tiktok: { ...NO_TIKTOK_OPTIONS, ...parseTikTokOptions(next.options) },
+      onProcessing: (remoteId) => setStatus('processing', { remoteId }),
+    };
     const done = await PUBLISHERS[platform](ctx);
     setStatus(publishAt ? 'scheduled' : 'published', done);
   } catch (err) {

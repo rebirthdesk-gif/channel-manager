@@ -17,3 +17,22 @@ export function usesNativeSchedule(platform: string, privacy: string, scheduledA
   const lead = Date.parse(scheduledAt) - now;
   return lead >= MIN_LEAD_MS && lead <= maxLead;
 }
+
+// Instagram has no native scheduling, so this PC must publish it at the due time. A transient Meta failure
+// (rupload ProcessingFailedError, a slow container) used to leave the target 'failed' until someone pressed Retry,
+// which put posts live 1-2 days late and, after one Retry session, several at once (posts 12, 13, 21, 23 in Dec 2026).
+// Failed Instagram targets are therefore re-queued automatically, twice, with a growing pause.
+export const MAX_AUTO_ATTEMPTS = 3;
+const AUTO_RETRY_DELAY_MS = [10 * 60_000, 30 * 60_000];
+
+/**
+ * True when a failed target should go back to 'waiting' by itself. `attempts` counts uploads already made.
+ * Never for a failed media_publish (it may have gone live), a missing connection, or a restart interruption.
+ * Rows from before attempts were counted have attempts = 0 and are left for a manual Retry.
+ */
+export function autoRetryDue(platform: string, error: string | null, attempts: number, failedAtMs: number, now: number): boolean {
+  if (platform !== 'instagram' || error === null || attempts < 1 || attempts >= MAX_AUTO_ATTEMPTS) return false;
+  if (!error.startsWith('Instagram') || error.startsWith('Instagram publish') || error.startsWith('Instagram posting needs')) return false;
+  const delay = AUTO_RETRY_DELAY_MS[attempts - 1];
+  return delay !== undefined && now - failedAtMs >= delay;
+}

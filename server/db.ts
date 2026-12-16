@@ -269,6 +269,7 @@ CREATE TABLE IF NOT EXISTS post_targets (
   remote_id  TEXT,
   url        TEXT,
   error      TEXT,
+  attempts   INTEGER NOT NULL DEFAULT 0,  -- uploads started; drives automatic retries (schedule.ts)
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -298,6 +299,9 @@ CREATE TABLE IF NOT EXISTS ig_alerts (
 // Databases created before post_targets.options existed.
 if (!db.prepare('PRAGMA table_info(post_targets)').all().some((c) => c.name === 'options')) {
   db.exec('ALTER TABLE post_targets ADD COLUMN options TEXT');
+}
+if (!db.prepare('PRAGMA table_info(post_targets)').all().some((c) => c.name === 'attempts')) {
+  db.exec('ALTER TABLE post_targets ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
 }
 
 /** Local calendar date as YYYY-MM-DD, offset by `deltaDays`. */

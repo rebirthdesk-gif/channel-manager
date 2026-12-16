@@ -7,7 +7,7 @@ import {
 } from './dashboard.ts';
 import { connectFacebook } from './facebook.ts';
 import { finishTikTokLogin, tiktokAuthUrl } from './tiktok.ts';
-import { approvePost, createDraft, deleteDraft, listPosts, postTargets, retryPost, startPostWorker } from './posting.ts';
+import { approvePost, createDraft, deleteDraft, listPosts, postTargets, queueStats, retryPost, startPostWorker } from './posting.ts';
 import { env, rootDir } from './env.ts';
 import { authUrl, cacheAccessToken, consumeState, exchangeCode } from './google.ts';
 import { connectInstagram } from './instagram.ts';
@@ -112,6 +112,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   }
   // ---- Publishing (phase 3). Drafts are created by the UI or by Claude; a person approves before anything uploads.
   const postRoute = /^\/api\/posts\/(\d+)(\/approve|\/retry)?$/.exec(path);
+  if (method === 'GET' && path === '/api/health') return json(res, 200, { ok: true, uptime_s: Math.round(process.uptime()), queue: queueStats() });
   if (method === 'GET' && path === '/api/post-targets') return json(res, 200, postTargets());
   if (method === 'GET' && path === '/api/tiktok/creator-info') {
     const accountId = url.searchParams.get('account_id');
