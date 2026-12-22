@@ -1,11 +1,11 @@
 // Native scheduling: YouTube (publishAt) and Facebook Pages (scheduled_publish_time) can hold an uploaded video
 // and publish it themselves, so those targets upload as soon as they're approved and the PC can be off at post time.
 // Meta needs more than 10 minutes and allows up to 29 days for Reels; 20 min / 28 days leaves room for the upload.
-// YouTube looks only 2 days ahead: an upload costs ~1,600 of the default 10,000 daily quota units, so a long
-// queue uploaded at once would fail from about the 7th video. 2 days ≈ 4 uploads at first, then 2 a day.
+// YouTube looks 7 days ahead. Uploads have had their own allowance of 100 a day since 1 Jun 2026 (before that they
+// shared one quota, hence the old 2-day limit). Not longer, because replacing an uploaded video is manual.
 const DAY_MS = 24 * 60 * 60_000;
 const MIN_LEAD_MS = 20 * 60_000;
-const MAX_LEAD_MS: Record<string, number> = { youtube: 2 * DAY_MS, facebook: 28 * DAY_MS };
+const MAX_LEAD_MS: Record<string, number> = { youtube: 7 * DAY_MS, facebook: 28 * DAY_MS };
 
 /**
  * True when the platform should schedule this target itself. Only public targets qualify: YouTube's publishAt

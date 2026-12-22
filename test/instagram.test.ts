@@ -65,17 +65,3 @@ test('alert wording follows the platform labels', () => {
   assert.match(messages[0] ?? '', /^Reach spiked/);
   assert.match(messages[1] ?? '', /^Net follower loss/);
 });
-
-test('YouTube views after the Analytics lag are estimated from live per-video counts', async () => {
-  const { estimateRecentViews } = await import('../server/alerts.ts');
-  const videos = [
-    { publishedDay: '2026-12-05', snaps: [{ day: '2026-12-07', views: 1279 }] }, // 3 days from 0 → 1279
-    { publishedDay: '2026-12-07', snaps: [{ day: '2026-12-07', views: 152 }] },
-  ];
-  const est = estimateRecentViews(videos, '2026-12-04', '2026-12-07');
-  assert.deepEqual(est.map((e) => e.day), ['2026-12-05', '2026-12-06', '2026-12-07']);
-  assert.equal(est.reduce((n, e) => n + e.views, 0), 1279 + 152); // totals preserved through rounding
-  assert.equal(est.at(-1)?.views, 426 + 152);
-  assert.deepEqual(estimateRecentViews(videos, '2026-12-07', '2026-12-07'), []); // nothing after today
-  assert.equal(estimateRecentViews([], "2026-12-04", "2026-12-05").at(0)?.views, 0);
-});

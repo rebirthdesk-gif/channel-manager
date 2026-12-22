@@ -96,39 +96,3 @@ export function detectAlerts(
   }
   return alerts;
 }
-
-const shiftDay = (day: string, delta: number): string => {
-  const d = new Date(`${day}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + delta);
-  return d.toISOString().slice(0, 10);
-};
-
-export type VideoHistory = { publishedDay: string; snaps: { day: string; views: number }[] };
-
-/**
- * YouTube Analytics lags 2-3 days, so days after `afterDay` (its last row) get an estimate from the
- * live per-video view counts saved at each sync: cumulative views are interpolated linearly between
- * known points (0 the day before publishing, then each snapshot) and differenced per day.
- */
-export function estimateRecentViews(videos: VideoHistory[], afterDay: string, today: string): { day: string; views: number }[] {
-  const cumAt = (v: VideoHistory, day: string): number => {
-    const pts = [{ day: shiftDay(v.publishedDay, -1), views: 0 }, ...v.snaps.filter((s) => s.day >= v.publishedDay)];
-    const first = pts[0];
-    if (!first || day <= first.day) return 0;
-    for (const [i, b] of pts.entries()) {
-      const a = pts[i - 1];
-      if (a && day <= b.day) {
-        const span = (Date.parse(b.day) - Date.parse(a.day)) / 86_400_000;
-        const done = (Date.parse(day) - Date.parse(a.day)) / 86_400_000;
-        return a.views + ((b.views - a.views) * done) / span;
-      }
-    }
-    return pts.at(-1)?.views ?? 0; // after the last sync: no new views known yet
-  };
-  const total = (day: string): number => Math.round(videos.reduce((n, v) => n + cumAt(v, day), 0));
-  const out: { day: string; views: number }[] = [];
-  for (let day = shiftDay(afterDay, 1); day <= today; day = shiftDay(day, 1)) {
-    out.push({ day, views: Math.max(0, total(day) - total(shiftDay(day, -1))) });
-  }
-  return out;
-}

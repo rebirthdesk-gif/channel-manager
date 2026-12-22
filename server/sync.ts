@@ -5,7 +5,9 @@ import { syncFacebook } from './facebook.ts';
 import { syncInstagram } from './instagram.ts';
 import { syncTikTok } from './tiktok.ts';
 import { int, str } from './json.ts';
-import { fetchDailyMetrics, fetchMyChannel, fetchRecentVideos, type ChannelInfo } from './youtube.ts';
+import { DAY_MS, ptDay } from './performance.ts';
+import { saveSample } from './samples.ts';
+import { fetchDailyMetrics, fetchMyChannel, fetchRecentVideos, fetchRetention, fetchVideoStats, type ChannelInfo, type VideoInfo } from './youtube.ts';
 
 const ANALYTICS_HISTORY_DAYS = 120;
 /** YouTube Analytics can revise a day for up to ~72h; alerts only look at days older than this. */
@@ -32,13 +34,38 @@ function transaction(fn: () => void): void {
   }
 }
 
+const RETENTION_PER_SYNC = 15;
+
+/** Watch percentages for every video, and retention curves for those that have none yet or are still settling (refreshed weekly for 5 weeks). */
+async function syncRetention(token: string, videos: readonly VideoInfo[]): Promise<void> {
+  const live = videos.filter((v) => v.privacy === 'public');
+  const oldest = live.map((v) => v.publishedAt).sort()[0];
+  if (!oldest) return;
+  const start = ptDay(0, Date.parse(oldest));
+  const end = ptDay();
+  const saveStats = db.prepare('INSERT OR REPLACE INTO yt_video_stats (video_id, views, engaged_views, avg_view_pct) VALUES (?, ?, ?, ?)');
+  for (const s of await fetchVideoStats(token, live.map((v) => v.id), start, end)) saveStats.run(s.id, s.views, s.engagedViews, s.avgViewPct);
+
+  const lastFetch = db.prepare("SELECT (julianday('now') - julianday(MAX(fetched_at))) AS days FROM yt_retention WHERE video_id = ?");
+  const due = live.filter((v) => {
+    const age = (Date.now() - Date.parse(v.publishedAt)) / DAY_MS;
+    const days = lastFetch.get(v.id)?.days;
+    return age >= ANALYTICS_FINAL_AFTER_DAYS && (typeof days !== 'number' || (age < 35 && days >= 7));
+  });
+  const savePoint = db.prepare('INSERT OR REPLACE INTO yt_retention (video_id, ratio, watch) VALUES (?, ?, ?)');
+  for (const v of due.slice(0, RETENTION_PER_SYNC)) {
+    const curve = await fetchRetention(token, v.id, start, end);
+    if (curve.length) transaction(() => { for (const p of curve) savePoint.run(v.id, p.ratio, p.watch); });
+  }
+}
+
 async function syncChannel(channelId: string, refreshToken: string): Promise<void> {
   const token = await accessTokenFor(refreshToken);
   const today = localDay();
   const info = await fetchMyChannel(token);
   if (info.id !== channelId) throw new Error(`Token now returns channel ${info.id}. Reconnect this channel.`);
   const videos = await fetchRecentVideos(token, info.uploadsPlaylist);
-  const metrics = await fetchDailyMetrics(token, localDay(-ANALYTICS_HISTORY_DAYS), today);
+  const metrics = await fetchDailyMetrics(token, ptDay(-ANALYTICS_HISTORY_DAYS), ptDay());
 
   transaction(() => {
     db.prepare('UPDATE channels SET title = ?, handle = ?, thumbnail = ?, uploads_playlist = ? WHERE id = ?').run(
@@ -49,13 +76,15 @@ async function syncChannel(channelId: string, refreshToken: string): Promise<voi
     );
 
     const upsertVideo = db.prepare(
-      `INSERT INTO videos (id, channel_id, title, published_at, thumbnail) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET title = excluded.title, thumbnail = excluded.thumbnail`,
+      `INSERT INTO videos (id, channel_id, title, published_at, thumbnail, privacy, duration_sec) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET title = excluded.title, published_at = excluded.published_at, thumbnail = excluded.thumbnail,
+         privacy = excluded.privacy, duration_sec = excluded.duration_sec`,
     );
     const snapVideo = db.prepare('INSERT OR REPLACE INTO video_snapshots (video_id, day, views, likes, comments) VALUES (?, ?, ?, ?, ?)');
     for (const v of videos) {
-      upsertVideo.run(v.id, channelId, v.title, v.publishedAt, v.thumbnail);
+      upsertVideo.run(v.id, channelId, v.title, v.publishedAt, v.thumbnail, v.privacy, v.durationSec);
       snapVideo.run(v.id, today, v.views, v.likes, v.comments);
+      if (v.privacy === 'public') saveSample('youtube', v.id, v.views);
     }
 
     const upsertMetric = db.prepare(
@@ -72,13 +101,15 @@ async function syncChannel(channelId: string, refreshToken: string): Promise<voi
         `SELECT day, views, subs_gained, subs_lost FROM daily_metrics
          WHERE channel_id = ? AND day <= ? ORDER BY day DESC LIMIT 60`,
       )
-      .all(channelId, localDay(-ANALYTICS_FINAL_AFTER_DAYS))
+      .all(channelId, ptDay(-ANALYTICS_FINAL_AFTER_DAYS))
       .reverse()
       .map((r) => ({ day: str(r.day, 'day'), views: int(r.views), subsGained: int(r.subs_gained), subsLost: int(r.subs_lost) }));
 
     const insertAlert = db.prepare('INSERT OR IGNORE INTO alerts (channel_id, kind, ref, message) VALUES (?, ?, ?, ?)');
     for (const a of detectAlerts(finalDays)) insertAlert.run(channelId, a.kind, a.ref, a.message);
   });
+  // Extra detail only: a failure here must not mark the whole channel as failed.
+  await syncRetention(token, videos).catch((err: unknown) => console.error('[sync] retention:', err instanceof Error ? err.message : err));
 }
 
 export type SyncResult = { synced: number; failed: number };

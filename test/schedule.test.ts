@@ -14,8 +14,8 @@ test('too soon or too far ahead waits on the PC instead', () => {
   assert.equal(usesNativeSchedule('youtube', 'public', inMin(19), now), false);
   assert.equal(usesNativeSchedule('facebook', 'public', inMin(28 * 24 * 60 + 1), now), false);
   assert.equal(usesNativeSchedule('youtube', 'public', null, now), false);
-  assert.equal(usesNativeSchedule('youtube', 'public', inMin(2 * 24 * 60), now), true);
-  assert.equal(usesNativeSchedule('youtube', 'public', inMin(2 * 24 * 60 + 1), now), false); // daily upload quota
+  assert.equal(usesNativeSchedule('youtube', 'public', inMin(7 * 24 * 60), now), true);
+  assert.equal(usesNativeSchedule('youtube', 'public', inMin(7 * 24 * 60 + 1), now), false);
 });
 
 test('other platforms and non-public privacy never schedule natively', () => {

@@ -456,7 +456,7 @@ function detail(c, finalThrough) {
       h('section', { class: 'panel' },
         h('div', { class: 'panel-head' }, h('h2', {}, 'Views per day'), h('span', { class: 'hint' }, 'Last 90 days')),
         h('div', { class: 'panel-body' }, lineChart(ytViews(c), ytFinal(c, finalThrough), 'Views per day, last 90 days', 'views'),
-          h('p', { class: 'chart-note' }, 'Dashed: the last few days, which YouTube is still finalizing.')),
+          h('p', { class: 'chart-note' }, 'Days run midnight to midnight Pacific time, as in YouTube Studio. Dashed: recent days, estimated from public view counts until YouTube finalizes them.')),
       ),
       h('section', { class: 'panel' },
         h('div', { class: 'panel-head' }, h('h2', {}, 'Subscribers gained & lost'),
@@ -574,7 +574,7 @@ function igCard(a, finalThrough) {
     h('div', { class: 'card-stats' },
       stat('Followers', a.followers === null ? '—' : compact(a.followers), followers7d(a)),
       stat(`${k === 'views' ? 'Views' : 'Reach'} · 28d`, compact(igSum(cur, k)), pctDelta(igSum(cur, k), igSum(prev, k), prev.length === 28)),
-      sparkline(cur.map((d) => d[k] ?? 0)),
+      sparkline(known(cur, k).map((d) => d.value)),
     ),
   );
 }
@@ -634,7 +634,7 @@ function igDetail(a, finalThrough) {
     h('div', { class: 'two-col' },
       h('section', { class: 'panel' },
         h('div', { class: 'panel-head' }, h('h2', {}, `${kLabel} per day`), h('span', { class: 'hint' }, 'Last 30 days, growing to 90')),
-        h('div', { class: 'panel-body' }, lineChart(a.daily.map((d) => ({ day: d.day, value: d[k] ?? 0 })), finalThrough, `${kLabel} per day`, k),
+        h('div', { class: 'panel-body' }, lineChart(known(a.daily, k), finalThrough, `${kLabel} per day`, k),
           h('p', { class: 'chart-note' }, 'Dashed: the last few days, which Instagram is still finalizing (up to 48h).')),
       ),
       h('section', { class: 'panel' },
@@ -674,6 +674,9 @@ function mediaKind(m) {
   if (m.product_type === 'STORY') return 'Story';
   return m.media_type === 'CAROUSEL_ALBUM' ? 'Carousel' : m.media_type === 'VIDEO' ? 'Video' : 'Photo';
 }
+
+/** Days Instagram answered for. A missing day is a gap, not zero. @param {IgDaily[]} daily @param {IgMetric} k @returns {{ day: string, value: number }[]} */
+const known = (daily, k) => daily.flatMap((d) => { const value = d[k]; return value === null ? [] : [{ day: d.day, value }]; });
 
 /** @param {IgMedia[]} media */
 function igMediaTable(media) {
@@ -1004,7 +1007,7 @@ function unify(d) {
     out.push({
       key: `ig:${a.id}`, platform: 'instagram', name: a.name || `@${a.username}`, handle: `@${a.username}`, avatar: a.picture, href: `#/ig/${encodeURIComponent(a.id)}`,
       audience: a.followers, audienceLabel: 'Followers', audienceSeries: a.snapshots.map((s) => ({ day: s.day, value: s.followers })),
-      viewsLabel: k === 'views' ? 'Views' : 'Reach', views: a.daily.map((x) => ({ day: x.day, value: x[k] ?? 0 })), finalThrough: d.ig_final_through,
+      viewsLabel: k === 'views' ? 'Views' : 'Reach', views: known(a.daily, k), finalThrough: d.ig_final_through,
       likes: cur.some((x) => x.likes !== null) ? igSum(cur, 'likes') : null, likesNote: '28d',
       posts: a.media.map((m) => ({ title: m.caption ?? '', url: m.permalink, thumb: m.thumbnail, at: m.posted_at })),
       lastSynced: a.last_synced_at, error: a.last_error, cls: 'ig',
@@ -1063,13 +1066,14 @@ let calMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 /** @type {string | null} */
 let calSelected = null;
 
-/** @param {'chart' | 'pulse' | 'calendar' | 'plus'} name */
+/** @param {'chart' | 'pulse' | 'calendar' | 'plus' | 'bulb'} name */
 function icon(name) {
   const paths = {
     chart: 'M3 13l4-4 3 3 6-6M3 17h14',
     pulse: 'M2 10h4l2-5 4 10 2-5h4',
     calendar: 'M4 5h12v12H4zM4 9h12M8 3v4M12 3v4',
     plus: 'M10 4v12M4 10h12',
+    bulb: 'M7.5 13.5a5 5 0 1 1 5 0V15h-5zM8.5 17.5h3',
   };
   return s('svg', { viewBox: '0 0 20 20', width: 18, height: 18, class: 'nav-icon', 'aria-hidden': 'true' },
     s('path', { d: paths[name], fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
@@ -1078,12 +1082,13 @@ function icon(name) {
 /** @param {Unified[]} u */
 function sidebar(u) {
   const route = location.hash || '#/analytics';
-  /** @param {string} href @param {string} label @param {'chart' | 'pulse' | 'calendar' | 'plus'} ic */
+  /** @param {string} href @param {string} label @param {'chart' | 'pulse' | 'calendar' | 'plus' | 'bulb'} ic */
   const item = (href, label, ic) => h('a', { class: `nav-item${route === href ? ' active' : ''}`, href, 'aria-current': route === href ? 'page' : null }, icon(ic), label);
   return h('nav', { class: 'sidebar', 'aria-label': 'Main' },
     h('a', { class: 'brand', href: '#/analytics' }, h('img', { src: '/icon.svg', alt: '' }), h('span', {}, 'Channel Manager')),
     h('div', { class: 'nav-group' },
       item('#/analytics', 'Analytics', 'chart'),
+      item('#/insights', 'Insights', 'bulb'),
       item('#/monitor', 'Monitor', 'pulse'),
       item('#/calendar', 'Calendar', 'calendar'),
       item('#/post', 'Post', 'plus'),
@@ -1415,7 +1420,7 @@ function calendarView(u) {
 
 /** @typedef {{ platform: Platform, account_id: string, name: string, privacy: string[] }} PostTargetOption */
 /** @typedef {{ id: number, platform: Platform, account_id: string, privacy: string, status: string, url: string | null, error: string | null }} PostTargetRow */
-/** @typedef {{ id: number, video_path: string, title: string, description: string, tags: string[], scheduled_at: string | null, approved_at: string | null, size_bytes: number | null, duration_sec: number | null, width: number | null, height: number | null, created_at: string, targets: PostTargetRow[] }} PostRow */
+/** @typedef {{ id: number, video_path: string, title: string, description: string, tags: string[], scheduled_at: string | null, approved_at: string | null, size_bytes: number | null, duration_sec: number | null, width: number | null, height: number | null, created_at: string, targets: PostTargetRow[], warnings?: { level: 'block' | 'warn', message: string }[] }} PostRow */
 
 /** @typedef {{ nickname: string, username: string | null, avatarUrl: string | null, privacyOptions: string[], commentDisabled: boolean, duetDisabled: boolean, stitchDisabled: boolean, maxDurationSec: number }} TikTokCreator */
 
@@ -1484,9 +1489,9 @@ async function loadPosting() {
   if (busy && location.hash === '#/post') postPoll = window.setTimeout(() => { void loadPosting(); }, 10_000);
 }
 
-/** @param {string} url @param {'POST' | 'DELETE'} method */
-async function postAction(url, method) {
-  const res = await fetch(url, { method });
+/** @param {string} url @param {'POST' | 'DELETE'} method @param {unknown} [body] */
+async function postAction(url, method, body) {
+  const res = await fetch(url, body === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!res.ok) notice = { text: await errorText(res), warn: true };
   await loadPosting();
 }
@@ -1529,7 +1534,7 @@ async function submitDraft(e) {
 }
 
 const STATUS_LABEL = /** @type {Record<string, string>} */ ({
-  draft: 'Draft', waiting: 'Queued', uploading: 'Uploading…', processing: 'Processing…', scheduled: 'Scheduled', published: 'Published', failed: 'Failed',
+  draft: 'Draft', waiting: 'Queued', uploading: 'Uploading…', processing: 'Processing…', scheduled: 'Scheduled', published: 'Published', failed: 'Failed', replaced: 'Replaced',
 });
 
 /** @param {string} p */
@@ -1674,8 +1679,11 @@ function postItem(p) {
   const file = p.video_path.split(/[\\/]/).at(-1) ?? p.video_path;
   const meta = [file, p.duration_sec ? `${Math.round(p.duration_sec)}s` : null, p.width && p.height ? `${p.width}×${p.height}` : null,
     p.size_bytes ? `${(p.size_bytes / 1e6).toFixed(1)} MB` : null, p.scheduled_at ? `scheduled ${new Date(p.scheduled_at).toLocaleString()}` : null].filter(Boolean).join(' · ');
+  const warnings = p.warnings ?? [];
+  const blocked = warnings.some((w) => w.level === 'block');
+  const question = [`Publish “${p.title}” to ${p.targets.length} account(s)? This uploads it to the platforms.`, ...warnings.map((w) => `Check: ${w.message}`)].join('\n\n');
   const actions = p.approved_at === null
-    ? [h('button', { class: 'btn primary', onclick: () => { if (confirm(`Publish “${p.title}” to ${p.targets.length} account(s)? This uploads it to the platforms.`)) void postAction(`/api/posts/${p.id}/approve`, 'POST'); } }, 'Approve & publish'),
+    ? [h('button', { class: blocked ? 'btn' : 'btn primary', onclick: () => { if (confirm(question)) void postAction(`/api/posts/${p.id}/approve`, 'POST', { force: blocked }); } }, blocked ? 'Publish anyway' : 'Approve & publish'),
       h('button', { class: 'btn quiet danger', onclick: () => { void postAction(`/api/posts/${p.id}`, 'DELETE'); } }, 'Delete')]
     : p.targets.some((t) => t.status === 'failed') ? [h('button', { class: 'btn', onclick: () => { void postAction(`/api/posts/${p.id}/retry`, 'POST'); } }, 'Retry failed')] : [];
   return h('li', {},
@@ -1687,11 +1695,182 @@ function postItem(p) {
         t.url && (t.status === 'published' || t.status === 'scheduled') ? h('a', { href: t.url, target: '_blank', rel: 'noopener' }, `${STATUS_LABEL[t.status]} ↗`) : (STATUS_LABEL[t.status] ?? t.status)))),
       p.targets.some((t) => t.platform === 'tiktok' && (t.status === 'processing' || t.status === 'published'))
         ? h('div', { class: 'muted small' }, 'TikTok can take a few minutes to process the video before it shows on your profile.') : null,
+      ...warnings.map((w) => h('div', { class: w.level === 'block' ? 'post-error' : 'post-warning' }, w.message)),
       ...p.targets.filter((t) => t.error).map((t) => h('div', { class: 'post-error' }, `${PLATFORM[t.platform].label}: ${t.error}`)),
     ),
     h('div', { class: 'post-actions' }, ...actions),
   );
 }
+
+// ---------- Insights: fair comparison, what works, retention, weekly report ----------
+
+/** @typedef {{ kind: 'scored', ageHours: number, views: number, typical: number, ratio: number, verdict: 'above' | 'typical' | 'below', peers: number, exact: boolean } | { kind: 'too_new' } | { kind: 'no_data' }} Score */
+/** @typedef {{ id: string, title: string, url: string | null, thumbnail: string | null, published_at: string, duration_sec: number | null, world: string | null, hook: string | null, views: number | null, score: Score, avg_pct: number | null, engaged_pct: number | null, retention: { hold3s: number, dropAtSec: number, dropPoints: number, end: number } | null, avg_sec: number | null, skip_pct: number | null }} ShortRow */
+/** @typedef {{ group: string, n: number, lift: number, signal: 'too_little' | 'none' | 'early' | 'consistent' }} GroupInsight */
+/** @typedef {{ shorts: ShortRow[], groups: Record<'world' | 'hook' | 'length' | 'time', GroupInsight[]> }} PlatformInsights */
+/** @typedef {{ week: string, created_at: string, facts: string[], text: string | null, source: 'omniroute' | 'numbers' }} WeeklyReport */
+
+/** @type {{ youtube: PlatformInsights, instagram: PlatformInsights, report: WeeklyReport | null } | null} */
+let insightData = null;
+/** @type {string | null} */
+let insightError = null;
+let insightLoading = false;
+let reportBusy = false;
+/** @type {'youtube' | 'instagram'} */
+let insightPlatform = readPref('insights', 'youtube') === 'instagram' ? 'instagram' : 'youtube';
+/** @type {{ id: string, points: { ratio: number, watch: number }[] } | null} */
+let openCurve = null;
+
+async function loadInsights() {
+  if (insightLoading) return;
+  insightLoading = true;
+  try {
+    const [i, r] = await Promise.all([fetch('/api/insights'), fetch('/api/report')]);
+    if (!i.ok || !r.ok) throw new Error(await errorText(i.ok ? r : i));
+    insightData = { ...await i.json(), report: await r.json() };
+    insightError = null;
+  } catch (err) {
+    insightError = err instanceof Error ? err.message : String(err);
+  }
+  insightLoading = false;
+  if (location.hash === '#/insights') render();
+}
+
+async function refreshReport() {
+  reportBusy = true;
+  render();
+  const res = await fetch('/api/report', { method: 'POST' });
+  if (res.ok && insightData) insightData.report = await res.json();
+  else notice = { text: await errorText(res), warn: true };
+  reportBusy = false;
+  render();
+}
+
+/** @param {ShortRow} v */
+async function toggleCurve(v) {
+  if (openCurve?.id === v.id) openCurve = null;
+  else {
+    const res = await fetch(`/api/retention/${encodeURIComponent(v.id)}`);
+    if (res.ok) openCurve = { id: v.id, points: await res.json() };
+    else notice = { text: await errorText(res), warn: true };
+  }
+  render();
+}
+
+const times = (/** @type {number} */ n) => `${n.toFixed(n < 1 ? 2 : 1)}×`;
+const pct = (/** @type {number | null} */ n) => (n === null ? '—' : `${n.toFixed(0)}%`);
+const SIGNAL = /** @type {const} */ ({ consistent: 'Consistent', early: 'Early signal', none: 'No difference', too_little: 'Too few videos' });
+
+/** @param {ShortRow} short */
+function scoreCell({ score: v, published_at }) {
+  if (v.kind === 'too_new') return h('span', { class: 'muted' }, 'Under a day old');
+  if (v.kind === 'no_data') return h('span', { class: 'muted' }, Date.now() - Date.parse(published_at) < 3 * 86_400_000 ? 'Scored at 3 days' : 'Not enough data');
+  const age = v.ageHours === 24 ? '1 day' : `${v.ageHours / 24} days`;
+  return h('span', { title: `${fmt(v.views)} views at ${age} old. The median of ${v.peers} others was ${fmt(v.typical)}.${v.exact ? '' : ' Estimated from daily counts.'}` },
+    h('span', { class: `verdict ${v.verdict}` }, `${v.exact ? '' : '≈ '}${times(v.ratio)}`), h('span', { class: 'cell-note' }, ` at ${age}`));
+}
+
+/** @param {string} title @param {GroupInsight[]} rows */
+function groupPanel(title, rows) {
+  return h('section', { class: 'panel' },
+    h('div', { class: 'panel-head' }, h('h2', {}, title)),
+    rows.length
+      ? h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ...['Group', 'Views vs usual', 'Videos', 'Evidence'].map((x) => h('th', {}, x)))),
+        h('tbody', {}, ...rows.map((g) => h('tr', { class: g.signal === 'too_little' || g.signal === 'none' ? 'weak' : '' },
+          h('td', {}, g.group), h('td', {}, times(g.lift)), h('td', {}, String(g.n)), h('td', {}, SIGNAL[g.signal]))))))
+      : h('div', { class: 'panel-body muted' }, 'No scored videos yet.'));
+}
+
+/** @param {ShortRow} v @param {{ ratio: number, watch: number }[]} points */
+function retentionChart(v, points) {
+  const length = v.duration_sec ?? 0;
+  if (points.length < 2 || !length) return h('p', { class: 'muted' }, 'YouTube has no retention curve for this video yet.');
+  return chartShell(`Audience retention for ${v.title}`, (width, tip) => {
+    const iw = width - M.l - M.r;
+    const ih = CHART_H - M.t - M.b;
+    const scale = niceScale(0, Math.max(100, ...points.map((p) => p.watch * 100)));
+    const x = (/** @type {number} */ ratio) => M.l + ratio * iw;
+    const y = (/** @type {number} */ value) => M.t + ih - ((value - scale.min) / (scale.max - scale.min)) * ih;
+    const svg = s('svg', { width, height: CHART_H, viewBox: `0 0 ${width} ${CHART_H}` }, yGrid(width, scale, y));
+    for (const [ratio, anchor] of /** @type {const} */ ([[0, 'start'], [0.5, 'middle'], [1, 'end']])) {
+      svg.append(s('text', { class: 'axis-label', x: x(ratio), y: CHART_H - 8, 'text-anchor': anchor }, document.createTextNode(duration(ratio * length))));
+    }
+    svg.append(s('path', { class: 'line', d: points.map((p, i) => `${i ? 'L' : 'M'}${x(p.ratio)},${y(p.watch * 100)}`).join('') }));
+    const hit = s('rect', { class: 'hit', x: M.l, y: M.t, width: iw, height: ih });
+    hit.addEventListener('pointermove', (e) => {
+      if (!(e instanceof PointerEvent)) return;
+      const at = (e.clientX - svg.getBoundingClientRect().left - M.l) / iw;
+      const p = points.reduce((a, b) => (Math.abs(b.ratio - at) < Math.abs(a.ratio - at) ? b : a));
+      showTip(tip, x(p.ratio), width, [duration(p.ratio * length), `${Math.round(p.watch * 100)}% watching`]);
+      tip.style.top = `${y(p.watch * 100) - 8}px`;
+    });
+    hit.addEventListener('pointerleave', () => { tip.hidden = true; });
+    svg.append(hit);
+    return svg;
+  });
+}
+
+/** @param {ShortRow[]} shorts @param {boolean} yt */
+function shortsTable(shorts, yt) {
+  const heads = yt ? ['Short', 'Public since', 'Views', 'Vs usual', 'Avg watched', 'Engaged', 'At 3 s', 'Biggest drop']
+    : ['Reel', 'Posted', 'Views', 'Vs usual', 'Avg watch time', 'Skipped in 3 s'];
+  return h('section', { class: 'panel' },
+    h('div', { class: 'panel-head' }, h('h2', {}, yt ? 'Shorts compared fairly' : 'Reels compared fairly'),
+      h('span', { class: 'hint' }, 'Vs usual = views at the same age, against the median of your others. ≈ means estimated from daily counts.')),
+    shorts.length ? h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, ...heads.map((x) => h('th', {}, x)))),
+      h('tbody', {}, ...shorts.flatMap((v) => {
+        const r = v.retention;
+        const cells = yt
+          ? [pct(v.avg_pct), pct(v.engaged_pct), r ? pct(r.hold3s * 100) : '—', r ? h('button', { class: 'btn quiet', title: 'Show the retention curve', 'aria-expanded': String(openCurve?.id === v.id), onclick: () => { void toggleCurve(v); } }, `−${r.dropPoints} pts at ${duration(r.dropAtSec)} ${openCurve?.id === v.id ? '▴' : '▾'}`) : '—']
+          : [v.avg_sec === null ? '—' : `${v.avg_sec.toFixed(1)} s`, v.skip_pct === null ? '—' : `${v.skip_pct.toFixed(1)}%`];
+        const name = v.world && v.hook ? `${v.world}: ${v.hook}` : v.title;
+        const row = h('tr', {},
+          h('td', { title: v.title }, h('div', { class: 'video compact' },
+            v.thumbnail ? h('img', { src: v.thumbnail, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', class: yt ? null : 'square' }) : null,
+            v.url ? h('a', { href: v.url, target: '_blank', rel: 'noopener' }, name) : h('span', {}, name))),
+          h('td', {}, longDate(v.published_at)), h('td', {}, fmt(v.views)), h('td', {}, scoreCell(v)), ...cells.map((c) => h('td', {}, c)));
+        return openCurve?.id === v.id ? [row, h('tr', {}, h('td', { colspan: heads.length }, retentionChart(v, openCurve.points)))] : [row];
+      }))))
+      : h('div', { class: 'panel-body muted' }, 'Nothing published yet.'));
+}
+
+/** @param {WeeklyReport | null} r */
+function reportPanel(r) {
+  return h('section', { class: 'panel' },
+    h('div', { class: 'panel-head' }, h('h2', {}, 'Weekly report'),
+      r ? h('span', { class: 'hint' }, `Written ${longDate(r.created_at)}${r.source === 'omniroute' ? ' by OmniRoute from the numbers below' : ''}`) : null,
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'btn', disabled: reportBusy, onclick: () => { void refreshReport(); } }, reportBusy ? 'Writing…' : 'Write again')),
+    h('div', { class: 'panel-body stack' },
+      ...(r ? [
+        ...(r.text ? r.text.split(/\n+/).filter(Boolean).map((p) => h('p', { class: 'report-line' }, p)) : []),
+        r.text ? h('details', {}, h('summary', {}, 'Numbers used'), h('ul', { class: 'facts' }, ...r.facts.map((f) => h('li', {}, f)))) : h('ul', { class: 'facts' }, ...r.facts.map((f) => h('li', {}, f))),
+      ] : [h('p', { class: 'muted' }, 'The first report is written after the next daily sync.')])));
+}
+
+function insightsView() {
+  const head = pageHeader('Insights', 'What works, judged at the same age');
+  if (!insightData) {
+    if (!insightError) void loadInsights();
+    return h('div', { class: 'view' }, head, h('p', { class: insightError ? 'notice warn' : 'loading' }, insightError ?? 'Loading…'));
+  }
+  const p = insightData[insightPlatform];
+  const yt = insightPlatform === 'youtube';
+  const pick = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Platform' }, .../** @type {const} */ (['youtube', 'instagram']).map((k) =>
+    h('button', { class: k === insightPlatform ? 'on' : '', 'aria-pressed': String(k === insightPlatform), onclick: () => { insightPlatform = k; writePref('insights', k); render(); } }, PLATFORM[k].label)));
+  return h('div', { class: 'view' }, head, reportPanel(insightData.report), h('div', {}, pick),
+    h('div', { class: 'two-col' },
+      groupPanel('Worlds', p.groups.world), groupPanel('Posting time (this PC)', p.groups.time),
+      groupPanel('Hooks', p.groups.hook), groupPanel('Length', p.groups.length)),
+    h('p', { class: 'chart-note' }, 'These are patterns, not proof: world, hook, length and time change together. Small groups are pulled towards 1.0×.'),
+    shortsTable(p.shorts, yt),
+    yt ? h('p', { class: 'chart-note' }, 'Engaged = plays that went past the first frame. At 3 s = share of the opening audience still watching. Retention can pass 100% because replays count, and appears about 3 days after publishing.')
+      : h('p', { class: 'chart-note' }, 'Instagram marks these two metrics as estimates. Facebook has no usable per-video views here yet, so it is not scored.'));
+}
+
+window.addEventListener('hashchange', () => { if (location.hash === '#/insights' && (insightData || insightError)) void loadInsights(); });
 
 // ---------- charts (hand-rolled SVG; no chart library) ----------
 
@@ -1921,6 +2100,7 @@ function render() {
     if (fb) return fbDetail(fb, d.fb_final_through);
     if (tt) return ttDetail(tt);
     if (hash === '#/post') return postView();
+    if (hash === '#/insights') return insightsView();
     if (hash === '#/monitor') return monitorView(u);
     if (hash === '#/calendar') return calendarView(u);
     if (hash === '#/accounts') return h('div', { class: 'view' }, pageHeader('Accounts'), overview(d));

@@ -5,6 +5,7 @@ import { stat } from 'node:fs/promises';
 import { extname, isAbsolute } from 'node:path';
 import { db } from './db.ts';
 import { int, isArray, isRecord, optStr, rec, records, str } from './json.ts';
+import { checkPost, type Warning } from './preflight.ts';
 import { NO_TIKTOK_OPTIONS, PUBLISHERS, type Platform, type PublishContext, type TikTokOptions } from './publishers.ts';
 import { autoRetryDue, parseSqliteUtc, usesNativeSchedule } from './schedule.ts';
 
@@ -105,16 +106,27 @@ export async function createDraft(body: unknown): Promise<number> {
   }
 }
 
-/** Approval is the human step: only approved posts are ever uploaded. */
-export function approvePost(id: number): boolean {
+export type Approval = { ok: true; warnings: Warning[] } | { ok: false; error: string; warnings: Warning[] };
+
+/** Approval is the human step: only approved posts are ever uploaded. A missing file or a duplicate needs `force`. */
+export async function approvePost(id: number, force = false): Promise<Approval> {
+  const warnings = await checkPost(id);
+  const blocks = warnings.filter((w) => w.level === 'block');
+  if (blocks.length && !force) return { ok: false, error: `Not approved. ${blocks.map((w) => w.message).join(' ')}`, warnings };
   const changed = db.prepare("UPDATE posts SET approved_at = datetime('now') WHERE id = ? AND approved_at IS NULL").run(id).changes > 0;
   if (changed) db.prepare("UPDATE post_targets SET status = 'waiting', updated_at = datetime('now') WHERE post_id = ? AND status = 'draft'").run(id);
-  return changed;
+  return changed ? { ok: true, warnings } : { ok: false, error: 'This post does not exist or was already approved.', warnings };
 }
 
-/** Retry failed targets of an approved post. */
+/**
+ * Failed targets that are certainly not live. Instagram stores its upload container as remote_id before publishing, so
+ * an Instagram upload or processing error is safe to retry despite the id; a failed media_publish is not.
+ */
+const NOT_LIVE = "(remote_id IS NULL OR (platform = 'instagram' AND error LIKE 'Instagram%' AND error NOT LIKE 'Instagram publish%'))";
+
+/** Retry failed targets of an approved post, except any that may already be live (avoids duplicate posts). */
 export function retryPost(id: number): number {
-  return Number(db.prepare("UPDATE post_targets SET status = 'waiting', error = NULL, attempts = 0, updated_at = datetime('now') WHERE post_id = ? AND status = 'failed'").run(id).changes);
+  return Number(db.prepare(`UPDATE post_targets SET status = 'waiting', error = NULL, attempts = 0, updated_at = datetime('now') WHERE post_id = ? AND status = 'failed' AND ${NOT_LIVE}`).run(id).changes);
 }
 
 /** Only drafts can be deleted; anything already approved may be live on a platform. */
@@ -122,13 +134,14 @@ export function deleteDraft(id: number): boolean {
   return db.prepare('DELETE FROM posts WHERE id = ? AND approved_at IS NULL').run(id).changes > 0;
 }
 
-export function listPosts(): Record<string, unknown>[] {
-  const targets = db.prepare('SELECT id, platform, account_id, privacy, options, status, remote_id, url, error, updated_at FROM post_targets WHERE post_id = ? ORDER BY id');
-  return db.prepare('SELECT * FROM posts ORDER BY id DESC LIMIT 100').all().map((p) => ({
+export async function listPosts(): Promise<Record<string, unknown>[]> {
+  const targets = db.prepare('SELECT id, platform, account_id, privacy, options, status, remote_id, url, error, attempts, updated_at FROM post_targets WHERE post_id = ? ORDER BY id');
+  return Promise.all(db.prepare('SELECT * FROM posts ORDER BY id DESC LIMIT 100').all().map(async (p) => ({
     ...p,
+    warnings: await checkPost(int(p.id)),
     tags: JSON.parse(str(p.tags, 'tags')),
     targets: targets.all(int(p.id)),
-  }));
+  })));
 }
 
 /** What Claude and the UI can post to: every connected account, with allowed privacy values. */
@@ -172,7 +185,7 @@ function parseTikTokOptions(u: unknown): Partial<TikTokOptions> {
 /** Failed Instagram targets try again by themselves (see autoRetryDue); a human Retry is the last resort. Returns how many. */
 export function requeueFailed(now: number): number {
   let n = 0;
-  for (const f of db.prepare("SELECT id, platform, error, attempts, updated_at FROM post_targets WHERE status = 'failed' AND attempts > 0").all()) {
+  for (const f of db.prepare(`SELECT id, platform, error, attempts, updated_at FROM post_targets WHERE status = 'failed' AND attempts > 0 AND ${NOT_LIVE}`).all()) {
     const failedAt = parseSqliteUtc(str(f.updated_at, 'updated_at'));
     if (failedAt !== null && autoRetryDue(str(f.platform, 'platform'), optStr(f.error), int(f.attempts, 0), failedAt, now)) {
       db.prepare("UPDATE post_targets SET status = 'waiting', error = NULL, updated_at = datetime('now') WHERE id = ?").run(int(f.id));
@@ -218,12 +231,26 @@ async function workOnce(): Promise<void> {
   db.prepare('UPDATE post_targets SET attempts = attempts + 1 WHERE id = ?').run(targetId);
   setStatus('uploading');
   try {
+    const videoPath = str(next.video_path, 'video_path');
+    // The file may have been re-rendered since the draft: platforms reject an upload whose announced size is wrong.
+    const video = await probeVideo(videoPath).catch(() => {
+      throw new Error(`Cannot read the video at ${videoPath}. It was moved or deleted.`);
+    });
+    // ffprobe read the draft but not this file: it is probably still being rendered.
+    if (video.sizeBytes === 0 || (video.sizeBytes !== int(next.size_bytes, 0) && video.durationSec === null && typeof next.duration_sec === 'number')) {
+      throw new Error(`The video at ${videoPath} is empty or incomplete. Wait for the render to finish, then Retry.`);
+    }
+    if (video.sizeBytes !== int(next.size_bytes, 0)) {
+      console.log(`[post] target ${targetId}: the file changed since the draft (${int(next.size_bytes, 0)} -> ${video.sizeBytes} bytes); uploading the current one`);
+      db.prepare('UPDATE posts SET size_bytes = ?, duration_sec = COALESCE(?, duration_sec), width = COALESCE(?, width), height = COALESCE(?, height) WHERE id = ?')
+        .run(video.sizeBytes, video.durationSec, video.width, video.height, int(next.post_id));
+    }
     const ctx: PublishContext = {
       accountId: str(next.account_id, 'account_id'),
       privacy: str(next.privacy, 'privacy'),
-      videoPath: str(next.video_path, 'video_path'),
-      sizeBytes: int(next.size_bytes, 0),
-      durationSec: typeof next.duration_sec === 'number' ? next.duration_sec : null,
+      videoPath,
+      sizeBytes: video.sizeBytes,
+      durationSec: video.durationSec ?? (typeof next.duration_sec === 'number' ? next.duration_sec : null),
       title: str(next.title, 'title'),
       description: str(next.description, 'description'),
       tags: JSON.parse(str(next.tags, 'tags')),

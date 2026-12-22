@@ -4,6 +4,7 @@
 // endpoints used here (profile fields, /insights, /media) are the same on both hosts.
 import { detectAlerts, type DayStats } from './alerts.ts';
 import { db, localDay } from './db.ts';
+import { saveSample } from './samples.ts';
 import { describeError, int, isRecord, optStr, parseInsights, rec, records, str } from './json.ts';
 
 const IG_API = 'https://graph.instagram.com/v27.0';
@@ -137,7 +138,20 @@ type IgMedia = {
   likes: number;
   comments: number;
   insights: Map<string, number>;
+  skipRate: number | null;
 };
+
+/** One insight value without rounding: skip rates come with a decimal. */
+function rawInsight(json: unknown, name: string): number | null {
+  const m = records(rec(json).data).find((x) => x.name === name);
+  const value = rec(m?.total_value).value ?? records(m?.values)[0]?.value;
+  return typeof value === 'number' ? value : null;
+}
+
+/** Current views of one post, or null when Meta has none to report. */
+export async function fetchMediaViews(token: string, id: string): Promise<number | null> {
+  return rawInsight(await get(`/${id}/insights`, { metric: 'views' }, token), 'views');
+}
 
 async function fetchMedia(token: string, id: string): Promise<IgMedia[]> {
   const j = await get(`/${id}/media`, {
@@ -158,11 +172,15 @@ async function fetchMedia(token: string, id: string): Promise<IgMedia[]> {
       likes: int(m.like_count, 0),
       comments: int(m.comments_count, 0),
       insights: new Map(),
+      skipRate: null,
     };
     // Per-post insights; some media types reject some metrics, so fall back to a smaller set, then none.
-    for (const metrics of ['views,reach,saved,shares', 'reach,saved,shares']) {
+    const reel = item.productType === 'REELS' ? ['views,reach,saved,shares,ig_reels_avg_watch_time,reels_skip_rate'] : [];
+    for (const metrics of [...reel, 'views,reach,saved,shares', 'reach,saved,shares']) {
       try {
-        item.insights = parseInsights(await get(`/${item.id}/insights`, { metric: metrics }, token));
+        const answer = await get(`/${item.id}/insights`, { metric: metrics }, token);
+        item.insights = parseInsights(answer);
+        item.skipRate = rawInsight(answer, 'reels_skip_rate');
         break;
       } catch (err) {
         if (isTokenError(err)) throw err;
@@ -270,12 +288,14 @@ async function syncAccount(id: string, storedToken: string, refreshedAt: string)
        ON CONFLICT(id) DO UPDATE SET caption = excluded.caption, permalink = excluded.permalink, thumbnail = excluded.thumbnail`,
     );
     const snapMedia = db.prepare(
-      'INSERT OR REPLACE INTO ig_media_snapshots (media_id, day, likes, comments, views, reach, saves, shares) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT OR REPLACE INTO ig_media_snapshots (media_id, day, likes, comments, views, reach, saves, shares, avg_watch_ms, skip_rate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     );
     for (const m of media) {
       upsertMedia.run(m.id, id, m.caption, m.mediaType, m.productType, m.permalink, m.thumbnail, m.postedAt);
       snapMedia.run(m.id, today, m.likes, m.comments, m.insights.get('views') ?? null, m.insights.get('reach') ?? null,
-        m.insights.get('saved') ?? null, m.insights.get('shares') ?? null);
+        m.insights.get('saved') ?? null, m.insights.get('shares') ?? null, m.insights.get('ig_reels_avg_watch_time') ?? null, m.skipRate);
+      const views = m.insights.get('views');
+      if (views !== undefined) saveSample('instagram', m.id, views);
     }
 
     for (const a of igAlerts(id)) {

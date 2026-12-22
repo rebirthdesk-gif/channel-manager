@@ -11,8 +11,11 @@ import { approvePost, createDraft, deleteDraft, listPosts, postTargets, queueSta
 import { env, rootDir } from './env.ts';
 import { authUrl, cacheAccessToken, consumeState, exchangeCode } from './google.ts';
 import { connectInstagram } from './instagram.ts';
+import { insights, retentionCurve } from './insights.ts';
 import { isRecord } from './json.ts';
 import { tiktokCreatorInfo } from './publishers.ts';
+import { latestReport, reportDue, writeReport } from './report.ts';
+import { sampleRecent } from './samples.ts';
 import { needsSync, saveChannel, syncAll } from './sync.ts';
 import { fetchMyChannel } from './youtube.ts';
 
@@ -123,7 +126,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
       return json(res, 400, { error: err instanceof Error ? err.message : String(err) });
     }
   }
-  if (method === 'GET' && path === '/api/posts') return json(res, 200, listPosts());
+  if (method === 'GET' && path === '/api/posts') return json(res, 200, await listPosts());
   if (method === 'POST' && path === '/api/posts') {
     try {
       return json(res, 201, { id: await createDraft(await readJson(req, 100_000)) });
@@ -133,7 +136,11 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   }
   if (postRoute?.[1]) {
     const id = Number(postRoute[1]);
-    if (method === 'POST' && postRoute[2] === '/approve') return json(res, approvePost(id) ? 200 : 409, { ok: true });
+    if (method === 'POST' && postRoute[2] === '/approve') {
+      const body = await readJson(req);
+      const result = await approvePost(id, isRecord(body) && body.force === true);
+      return json(res, result.ok ? 200 : 409, result);
+    }
     if (method === 'POST' && postRoute[2] === '/retry') return json(res, 200, { retried: retryPost(id) });
     if (method === 'DELETE' && !postRoute[2]) return json(res, deleteDraft(id) ? 200 : 409, { ok: true });
   }
@@ -194,6 +201,12 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!igRoute[2] && method === 'DELETE') return json(res, removeIgAccount(igRoute[1]) ? 200 : 404, { ok: true });
   }
 
+  if (method === 'GET' && path === '/api/insights') return json(res, 200, insights());
+  const curveRoute = /^\/api\/retention\/([\w-]+)$/.exec(path);
+  if (method === 'GET' && curveRoute?.[1]) return json(res, 200, retentionCurve(curveRoute[1]));
+  if (method === 'GET' && path === '/api/report') return json(res, 200, latestReport());
+  if (method === 'POST' && path === '/api/report') return json(res, 200, await writeReport());
+
   if (method === 'GET' && path === '/auth/google') return redirect(res, authUrl());
   if (method === 'GET' && path === '/oauth/callback') return handleOAuthCallback(res, url);
   if (method === 'GET' && path === '/api/dashboard') return json(res, 200, dashboard());
@@ -227,10 +240,21 @@ server.on('error', (err: NodeJS.ErrnoException) => {
 });
 server.listen(env.port, env.host, () => {
   console.log(`Channel Manager running at ${env.baseUrl}`);
-  scheduledSync();
-  setInterval(scheduledSync, 60 * 60_000);
+  hourly();
+  setInterval(hourly, 60 * 60_000);
   startPostWorker();
 });
+
+function hourly(): void {
+  scheduledSync();
+  sampleRecent().catch((err: unknown) => console.error('[sample]', err));
+  if (!needsSync()) weeklyReport();
+}
+
+/** Once a week, after a sync attempt: one broken account must not hold it back. */
+function weeklyReport(): void {
+  if (reportDue()) writeReport().catch((err: unknown) => console.error('[report]', err));
+}
 
 // Daily snapshot: check hourly, sync once per local day (and right away on startup if due).
 // One failing account keeps needsSync() true all day; without this gap every account re-synced hourly.
@@ -240,6 +264,7 @@ function scheduledSync(): void {
     lastAutoSync = Date.now();
     syncAll()
       .then((r) => console.log(`[sync] done: ${r.synced} synced, ${r.failed} failed`))
-      .catch((err: unknown) => console.error('[sync] crashed', err));
+      .catch((err: unknown) => console.error('[sync] crashed', err))
+      .finally(weeklyReport);
   }
 }

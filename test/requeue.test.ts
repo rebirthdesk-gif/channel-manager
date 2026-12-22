@@ -6,7 +6,7 @@ process.env.DB_PATH = ':memory:';
 process.env.GOOGLE_CLIENT_ID = 'test';
 process.env.GOOGLE_CLIENT_SECRET = 'test';
 const { db } = await import('../server/db.ts');
-const { requeueFailed } = await import('../server/posting.ts');
+const { requeueFailed, retryPost } = await import('../server/posting.ts');
 
 const IG_ERR = 'Instagram upload failed (400): ProcessingFailedError';
 db.exec("INSERT INTO posts (id, video_path, title, description, tags) VALUES (1, 'x.mp4', 't', '', '[]')");
@@ -26,4 +26,25 @@ test('requeueFailed re-queues due Instagram failures and clears the error', () =
   assert.equal(requeueFailed(now), 1);
   assert.deepEqual({ ...row(1) }, { status: 'waiting', error: null });
   for (const id of [2, 3, 4, 5]) assert.equal(row(id)?.status, 'failed');
+});
+
+test('retryPost skips failed targets that already have a remote_id', () => {
+  db.exec("INSERT INTO posts (id, video_path, title, description, tags) VALUES (2, 'y.mp4', 't2', '', '[]')");
+  db.prepare("INSERT INTO post_targets (id, post_id, platform, account_id, privacy, status, error, attempts, remote_id, updated_at) VALUES (6, 2, 'instagram', 'a', 'public', 'failed', 'timeout', 1, 'ig_123', '2020-01-01 00:00:00')").run();
+  db.prepare("INSERT INTO post_targets (id, post_id, platform, account_id, privacy, status, error, attempts, remote_id, updated_at) VALUES (7, 2, 'youtube', 'a', 'public', 'failed', 'timeout', 1, NULL, '2020-01-01 00:00:00')").run();
+  assert.equal(retryPost(2), 1);
+  assert.equal(row(6)?.status, 'failed');
+  assert.deepEqual({ ...row(7) }, { status: 'waiting', error: null });
+});
+
+// Regression: an Instagram container id was taken for a live post, so uploads that failed in processing were never retried.
+test('Instagram processing failures retry despite their container id; a failed publish does not', () => {
+  db.exec("INSERT INTO posts (id, video_path, title, description, tags) VALUES (3, 'z.mp4', 't3', '', '[]')");
+  const add = db.prepare("INSERT INTO post_targets (id, post_id, platform, account_id, privacy, status, error, attempts, remote_id, updated_at) VALUES (?, 3, 'instagram', 'a', 'public', 'failed', ?, 1, 'container', '2020-01-01 00:00:00')");
+  add.run(8, IG_ERR);
+  add.run(9, 'Instagram publish failed (400): x');
+  assert.equal(requeueFailed(Date.now()), 1);
+  assert.equal(row(8)?.status, 'waiting');
+  assert.equal(row(9)?.status, 'failed');
+  assert.equal(retryPost(3), 0);
 });

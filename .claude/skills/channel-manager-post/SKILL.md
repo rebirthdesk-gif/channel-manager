@@ -48,13 +48,15 @@ curl -s -X POST http://localhost:8787/api/posts \
 
 ## 3. Show the draft and ask
 
-Read it back with `curl -s http://localhost:8787/api/posts`: it includes duration, resolution and size from ffprobe. Summarize it for the user and ask them to confirm. They can also review it in the app's **Post** tab.
+Read it back with `curl -s http://localhost:8787/api/posts`: it includes duration, resolution and size from ffprobe, and `warnings` (missing or changed file, the same video or title already posted, less than an hour from another post). Tell the user about every warning. Summarize it for the user and ask them to confirm. They can also review it in the app's **Post** tab.
 
 ## 4. Publish only after the user's explicit yes
 
 ```bash
 curl -s -X POST http://localhost:8787/api/posts/<id>/approve -H "Origin: http://localhost:8787"
 ```
+
+A `409` with "Not approved" means the file is missing or this video is already queued or live on that account. Fix that first: when replacing a video, remove the old one on the platform. Send `-H "Content-Type: application/json" -d '{"force":true}'` only if the user explicitly wants the duplicate.
 
 The background worker uploads each target in turn (it checks every 15 s). Poll `GET /api/posts` until every target is `published` (with a `url`) or `failed` (with an `error`), and report the links.
 

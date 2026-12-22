@@ -1,8 +1,9 @@
-import { estimateRecentViews, type VideoHistory } from './alerts.ts';
 import { db, localDay } from './db.ts';
 import { FB_FINAL_AFTER_DAYS } from './facebook.ts';
 import { int, str } from './json.ts';
 import { IG_FINAL_AFTER_DAYS } from './instagram.ts';
+import { estimateRecentViews, ptDay } from './performance.ts';
+import { loadPoints } from './samples.ts';
 import { ANALYTICS_FINAL_AFTER_DAYS } from './sync.ts';
 import { tiktokDaily, tiktokEnabled } from './tiktok.ts';
 
@@ -40,34 +41,30 @@ export function dashboard(): Record<string, unknown> {
             ) AS views_gained
      FROM videos v
      JOIN video_snapshots s ON s.video_id = v.id AND s.day = (SELECT MAX(day) FROM video_snapshots WHERE video_id = v.id)
-     WHERE v.channel_id = ?
+     WHERE v.channel_id = ? AND COALESCE(v.privacy, 'public') = 'public'
      ORDER BY v.published_at DESC LIMIT 50`,
   );
   const lastAnalyticsStmt = db.prepare('SELECT MAX(day) AS day FROM daily_metrics WHERE channel_id = ?');
   const historyStmt = db.prepare(
-    `SELECT v.id, v.published_at, s.day, s.views FROM videos v JOIN video_snapshots s ON s.video_id = v.id
-     WHERE v.channel_id = ? ORDER BY v.id, s.day`,
+    "SELECT id, published_at FROM videos WHERE channel_id = ? AND COALESCE(privacy, 'public') = 'public'",
   );
+  const points = loadPoints('youtube');
   const estimated = (id: string): { day: string; views: number }[] => {
-    const byVideo = new Map<string, VideoHistory>();
-    for (const r of historyStmt.all(id)) {
-      const vid = str(r.id, 'video id');
-      const h = byVideo.get(vid) ?? { publishedDay: new Date(str(r.published_at, 'published_at')).toLocaleDateString('en-CA'), snaps: [] };
-      h.snaps.push({ day: str(r.day, 'day'), views: int(r.views) });
-      byVideo.set(vid, h);
-    }
+    const videos = historyStmt.all(id).map((r) => ({
+      publishedAt: Date.parse(str(r.published_at, 'published_at')), points: points.get(str(r.id, 'video id')) ?? [],
+    }));
     const last = lastAnalyticsStmt.get(id)?.day;
-    return estimateRecentViews([...byVideo.values()], typeof last === 'string' ? last : localDay(-ANALYTICS_FINAL_AFTER_DAYS), localDay());
+    return estimateRecentViews(videos, typeof last === 'string' ? last : ptDay(-ANALYTICS_FINAL_AFTER_DAYS), Date.now());
   };
   const alertStmt = db.prepare(
     'SELECT id, kind, ref, message, created_at, seen FROM alerts WHERE channel_id = ? ORDER BY ref DESC, id DESC LIMIT 50',
   );
 
   return {
-    final_through: localDay(-ANALYTICS_FINAL_AFTER_DAYS),
+    final_through: ptDay(-ANALYTICS_FINAL_AFTER_DAYS),
     ig_final_through: localDay(-IG_FINAL_AFTER_DAYS),
     instagram: instagramAccounts(since),
-    fb_final_through: localDay(-FB_FINAL_AFTER_DAYS),
+    fb_final_through: ptDay(-FB_FINAL_AFTER_DAYS),
     facebook: facebookPages(since),
     tiktok_enabled: tiktokEnabled(),
     tiktok: tiktokAccounts(since),

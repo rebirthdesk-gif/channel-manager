@@ -4,6 +4,7 @@
 // via instagram_manage_insights.
 import { detectAlerts, type DayStats } from './alerts.ts';
 import { db, localDay } from './db.ts';
+import { ptDay } from './performance.ts';
 import { describeError, int, isRecord, optStr, parsePageInsights, rec, records, str } from './json.ts';
 
 const API = 'https://graph.facebook.com/v27.0';
@@ -231,7 +232,7 @@ async function syncPage(id: string, token: string): Promise<string | null> {
 /** Spikes/drops on views and net follower loss, from finalized days. */
 function pageAlerts(id: string): ReturnType<typeof detectAlerts> {
   const byDay = new Map<string, Map<string, number>>();
-  for (const r of db.prepare('SELECT day, metric, value FROM fb_daily WHERE page_id = ? AND day <= ? AND day >= ?').all(id, localDay(-FB_FINAL_AFTER_DAYS), localDay(-90))) {
+  for (const r of db.prepare('SELECT day, metric, value FROM fb_daily WHERE page_id = ? AND day <= ? AND day >= ?').all(id, ptDay(-FB_FINAL_AFTER_DAYS), ptDay(-90))) {
     const day = str(r.day, 'day');
     const m = byDay.get(day) ?? new Map<string, number>();
     m.set(str(r.metric, 'metric'), int(r.value));

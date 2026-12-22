@@ -296,6 +296,49 @@ CREATE TABLE IF NOT EXISTS ig_alerts (
 );
 `);
 
+// Added 23 Dec 2026: same-age comparison, retention and the weekly report.
+db.exec(`
+-- Views at a known moment (epoch ms), hourly while a video is new. platform: youtube | instagram
+CREATE TABLE IF NOT EXISTS view_samples (
+  platform TEXT NOT NULL,
+  video_id TEXT NOT NULL,
+  at       INTEGER NOT NULL,
+  views    INTEGER NOT NULL,
+  PRIMARY KEY (platform, video_id, at)
+);
+-- Lifetime YouTube Analytics per video (lags 2-3 days).
+CREATE TABLE IF NOT EXISTS yt_video_stats (
+  video_id      TEXT PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
+  views         INTEGER NOT NULL,
+  engaged_views INTEGER NOT NULL,
+  avg_view_pct  REAL NOT NULL,
+  fetched_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- Audience retention: watch = audienceWatchRatio at that share of the video (can pass 1 because of replays).
+CREATE TABLE IF NOT EXISTS yt_retention (
+  video_id   TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  ratio      REAL NOT NULL,
+  watch      REAL NOT NULL,
+  fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (video_id, ratio)
+);
+CREATE TABLE IF NOT EXISTS weekly_reports (
+  week       TEXT PRIMARY KEY,   -- Monday, local time
+  created_at TEXT NOT NULL,
+  facts      TEXT NOT NULL,      -- JSON array of strings
+  text       TEXT,
+  source     TEXT NOT NULL
+);
+`);
+
+function addColumn(table: string, column: string, type: string): void {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+}
+addColumn('videos', 'privacy', 'TEXT');
+addColumn('videos', 'duration_sec', 'REAL');
+addColumn('ig_media_snapshots', 'avg_watch_ms', 'INTEGER');
+addColumn('ig_media_snapshots', 'skip_rate', 'REAL');
+
 // Databases created before post_targets.options existed.
 if (!db.prepare('PRAGMA table_info(post_targets)').all().some((c) => c.name === 'options')) {
   db.exec('ALTER TABLE post_targets ADD COLUMN options TEXT');
