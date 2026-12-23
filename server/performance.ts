@@ -149,10 +149,16 @@ export function groupInsights(rows: readonly { group: string | null; ratio: numb
   }).sort((a, b) => b.lift - a.lift);
 }
 
-/** "What If You Reincarnated in Naruto… 100 Turns?" -> world "Naruto", hook "100 Turns?". Other titles have no world. */
+/** Shows posted under two names. */
+const SAME_SHOW: ReadonlyMap<string, string> = new Map([['magic emperor', 'Demonic Emperor']]);
+
+export const showName = (world: string): string => SAME_SHOW.get(world.trim().toLowerCase()) ?? world.trim();
+
+/** "What If You Reincarnated in Naruto… 100 Turns?" or "Reborn in Naruto… 100 Turns" -> world "Naruto", hook "100 Turns?". Other titles have no world. */
 export function parseTitle(title: string): { world: string | null; hook: string | null } {
-  const m = /reincarnated (?:in|into|as) (.+?)\s*(?:…|\.{3}|[.:?!]|\n|$)\s*([^\n]*)/i.exec(title);
-  return { world: m?.[1]?.trim() || null, hook: m?.[2]?.trim() || null };
+  const m = /(?:reincarnated|reborn) (?:in|into|as) (.+?)\s*(?:…|\.{3}|[.:?!]|\n|$)\s*([^\n]*)/i.exec(title);
+  const world = m?.[1]?.trim() || null;
+  return { world: world && showName(world), hook: m?.[2]?.trim() || null };
 }
 
 export function hookGroup(hook: string | null): string | null {

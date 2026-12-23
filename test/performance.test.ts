@@ -59,6 +59,9 @@ test('titles split into world and hook', () => {
   assert.deepEqual(parseTitle('What If You Reincarnated in One Punch Man… 3 Lifts?'), { world: 'One Punch Man', hook: '3 Lifts?' });
   assert.deepEqual(parseTitle('What If You Reincarnated in Frieren. Bounty 5000?'), { world: 'Frieren', hook: 'Bounty 5000?' });
   assert.deepEqual(parseTitle('My day'), { world: null, hook: null });
+  // Regression: the title style used since 26 Dec 2026 had no world, so those videos were left out of the groups.
+  assert.deepEqual(parseTitle("Reborn in Hunter x Hunter… Your Only Goal: Don't Die Twice"), { world: 'Hunter x Hunter', hook: "Your Only Goal: Don't Die Twice" });
+  assert.equal(parseTitle('Reborn in Magic Emperor… 1 Line No Monster Can Cross').world, 'Demonic Emperor');
   assert.equal(hookGroup('Rewind One Second?'), 'Number in the hook');
   assert.equal(hookGroup('Weak Lungs?'), 'No number in the hook');
 });

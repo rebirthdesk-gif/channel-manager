@@ -13,6 +13,7 @@ import { env, rootDir } from './env.ts';
 import { authUrl, cacheAccessToken, consumeState, exchangeCode } from './google.ts';
 import { connectInstagram } from './instagram.ts';
 import { checkPosts, dismissProblem, openProblems } from './livecheck.ts';
+import { addIdea, deleteIdea, linkIdea, listIdeas, suggestIdeas } from './ideas.ts';
 import { insights, retentionCurve } from './insights.ts';
 import { isRecord, rec } from './json.ts';
 import { tiktokCreatorInfo } from './publishers.ts';
@@ -147,6 +148,31 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!Array.isArray(keys)) return json(res, 400, { error: 'keys must be a list' });
     markCommentsSeen(keys.filter((k) => typeof k === 'string'));
     return json(res, 200, { ok: true });
+  }
+  if (method === 'GET' && path === '/api/ideas') return json(res, 200, listIdeas());
+  if (method === 'POST' && path === '/api/ideas') {
+    try {
+      return json(res, 201, { id: addIdea(await readJson(req)) });
+    } catch (err) {
+      return json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  if (method === 'POST' && path === '/api/ideas/suggest') {
+    try {
+      return json(res, 200, await suggestIdeas());
+    } catch (err) {
+      return json(res, 502, { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  const ideaRoute = /^\/api\/ideas\/(\d+)$/.exec(path);
+  if (ideaRoute?.[1]) {
+    const id = Number(ideaRoute[1]);
+    if (method === 'DELETE') return json(res, deleteIdea(id) ? 200 : 404, { ok: true });
+    if (method === 'POST') {
+      const { post_id: postId } = rec(await readJson(req));
+      if (postId !== null && !Number.isInteger(postId)) return json(res, 400, { error: 'post_id must be a post number or null' });
+      return json(res, linkIdea(id, typeof postId === 'number' ? postId : null) ? 200 : 404, { ok: true });
+    }
   }
   const dismissRoute = /^\/api\/post-targets\/(\d+)\/dismiss$/.exec(path);
   if (method === 'POST' && dismissRoute?.[1]) return json(res, dismissProblem(Number(dismissRoute[1])) ? 200 : 404, { ok: true });

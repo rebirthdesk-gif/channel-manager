@@ -357,6 +357,19 @@ CREATE TABLE IF NOT EXISTS comment_sync (
 );
 `);
 
+// Idea backlog (ideas.ts). post_id = the post made from the idea; empty while it is unused.
+db.exec(`
+CREATE TABLE IF NOT EXISTS ideas (
+  id         INTEGER PRIMARY KEY,
+  world      TEXT,
+  hook       TEXT NOT NULL,
+  note       TEXT NOT NULL DEFAULT '',
+  source     TEXT NOT NULL,
+  post_id    INTEGER REFERENCES posts(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`);
+
 function addColumn(table: string, column: string, type: string): void {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
 }

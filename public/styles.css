@@ -444,3 +444,17 @@ tr.weak td { color: var(--text-3); }
 .comment-list .dot { margin-top: 6px; }
 .comment-main { flex: 1; min-width: 0; display: grid; gap: 4px; }
 .comment-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Ideas */
+.idea-form { display: grid; grid-template-columns: 1fr 2fr 2fr auto; gap: 12px; align-items: end; }
+.idea-list { list-style: none; margin: 0; padding: 0; }
+.idea-list li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.idea-list li:last-child { border-bottom: 0; }
+.idea-main { min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.idea-actions { display: flex; gap: 8px; flex: none; }
+.idea-actions select { width: 144px; height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text); font: inherit; }
+.idea-actions option { background: var(--surface); color: var(--text); }
+@media (max-width: 720px) {
+  .idea-form { grid-template-columns: 1fr; }
+  .idea-list li { flex-direction: column; align-items: stretch; }
+}

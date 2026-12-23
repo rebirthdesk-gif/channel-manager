@@ -1067,7 +1067,7 @@ let calMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 /** @type {string | null} */
 let calSelected = null;
 
-/** @param {'chart' | 'pulse' | 'calendar' | 'plus' | 'bulb' | 'chat'} name */
+/** @param {'chart' | 'pulse' | 'calendar' | 'plus' | 'bulb' | 'chat' | 'list'} name */
 function icon(name) {
   const paths = {
     chart: 'M3 13l4-4 3 3 6-6M3 17h14',
@@ -1075,6 +1075,7 @@ function icon(name) {
     calendar: 'M4 5h12v12H4zM4 9h12M8 3v4M12 3v4',
     plus: 'M10 4v12M4 10h12',
     chat: 'M4 4h12v9H9l-4 3v-3H4z',
+    list: 'M4 5h1M8 5h8M4 10h1M8 10h8M4 15h1M8 15h8',
     bulb: 'M7.5 13.5a5 5 0 1 1 5 0V15h-5zM8.5 17.5h3',
   };
   return s('svg', { viewBox: '0 0 20 20', width: 18, height: 18, class: 'nav-icon', 'aria-hidden': 'true' },
@@ -1084,13 +1085,14 @@ function icon(name) {
 /** @param {Unified[]} u */
 function sidebar(u) {
   const route = location.hash || '#/analytics';
-  /** @param {string} href @param {string} label @param {'chart' | 'pulse' | 'calendar' | 'plus' | 'bulb' | 'chat'} ic @param {number} [count] */
+  /** @param {string} href @param {string} label @param {'chart' | 'pulse' | 'calendar' | 'plus' | 'bulb' | 'chat' | 'list'} ic @param {number} [count] */
   const item = (href, label, ic, count = 0) => h('a', { class: `nav-item${route === href ? ' active' : ''}`, href, 'aria-current': route === href ? 'page' : null }, icon(ic), label, count ? h('span', { class: 'badge alert', title: `${count} unread` }, String(count)) : null);
   return h('nav', { class: 'sidebar', 'aria-label': 'Main' },
     h('a', { class: 'brand', href: '#/analytics' }, h('img', { src: '/icon.svg', alt: '' }), h('span', {}, 'Channel Manager')),
     h('div', { class: 'nav-group' },
       item('#/analytics', 'Analytics', 'chart'),
       item('#/insights', 'Insights', 'bulb'),
+      item('#/ideas', 'Ideas', 'list'),
       item('#/comments', 'Comments', 'chat', data?.unseen_comments ?? 0),
       item('#/monitor', 'Monitor', 'pulse'),
       item('#/calendar', 'Calendar', 'calendar'),
@@ -1875,6 +1877,137 @@ function insightsView() {
 
 window.addEventListener('hashchange', () => { if (location.hash === '#/insights' && (insightData || insightError)) void loadInsights(); });
 
+// ---------- Ideas ----------
+
+/** @typedef {{ id: number, world: string | null, hook: string, note: string, source: 'me' | 'omniroute', post: { id: number, title: string, scheduled_at: string | null } | null, results: { platform: 'youtube' | 'instagram', ratio: number | null }[], rank: { score: number, reasons: string[] } }} Idea */
+/** @type {{ ideas: Idea[], posts: { id: number, title: string }[], shows: string[] } | null} */
+let ideaData = null;
+/** @type {string | null} */
+let ideaError = null;
+let ideaLoading = false;
+let ideaAsking = false;
+/** Suggestions not kept yet. @type {{ world: string, hook: string }[]} */
+let ideaSuggestions = [];
+/** What you are typing, kept here because the page redraws itself. */
+const ideaDraft = { world: '', hook: '', note: '' };
+
+async function loadIdeas() {
+  if (ideaLoading) return;
+  ideaLoading = true;
+  try {
+    const res = await fetch('/api/ideas');
+    if (!res.ok) throw new Error(await errorText(res));
+    ideaData = await res.json();
+    ideaError = null;
+  } catch (err) {
+    ideaError = err instanceof Error ? err.message : String(err);
+  }
+  ideaLoading = false;
+  if (location.hash === '#/ideas') render();
+}
+
+/** Sends a change and reloads the list. @param {string} path @param {string} method @param {object} [body] */
+async function changeIdea(path, method, body) {
+  let ok = false;
+  try {
+    const res = await fetch(path, { method, body: body ? JSON.stringify(body) : null });
+    ok = res.ok;
+    notice = ok ? null : { text: await errorText(res), warn: true };
+  } catch (err) {
+    notice = { text: err instanceof Error ? err.message : String(err), warn: true };
+  }
+  await loadIdeas();
+  return ok;
+}
+
+async function askForIdeas() {
+  ideaAsking = true;
+  render();
+  try {
+    const res = await fetch('/api/ideas/suggest', { method: 'POST' });
+    if (!res.ok) throw new Error(await errorText(res));
+    ideaSuggestions = await res.json();
+    notice = null;
+  } catch (err) {
+    notice = { text: err instanceof Error ? err.message : String(err), warn: true };
+  }
+  ideaAsking = false;
+  render();
+}
+
+/** @param {{ world: string | null, hook: string }} i */
+const ideaTitle = (i) => h('strong', {}, i.world ? `${i.world}… ${i.hook}` : i.hook);
+
+/** @param {Idea} idea @param {{ id: number, title: string }[]} posts */
+function ideaItem(idea, posts) {
+  const result = idea.results.map((r) => `${PLATFORM[r.platform].label} ${r.ratio === null ? 'not scored yet' : `${times(r.ratio)} your usual`}`).join(' · ');
+  return h('li', {},
+    h('div', { class: 'idea-main' },
+      ideaTitle(idea),
+      idea.note ? h('div', {}, idea.note) : null,
+      h('div', { class: 'cell-note' }, idea.post ? `Post ${idea.post.id}: ${idea.post.title}. ${result || 'Not published yet'}` : idea.rank.reasons.join(' · '))),
+    h('div', { class: 'idea-actions' },
+      idea.post
+        ? h('button', { class: 'btn quiet', onclick: () => { void changeIdea(`/api/ideas/${idea.id}`, 'POST', { post_id: null }); } }, 'Unlink')
+        : h('select', { 'aria-label': `Post made from ${idea.hook}`, onchange: (/** @type {Event} */ e) => {
+          if (e.target instanceof HTMLSelectElement && e.target.value) void changeIdea(`/api/ideas/${idea.id}`, 'POST', { post_id: Number(e.target.value) });
+        } }, h('option', { value: '' }, 'Used in post…'), ...posts.map((p) => h('option', { value: String(p.id) }, `${p.id}: ${p.title}`))),
+      h('button', { class: 'btn quiet', onclick: () => { if (window.confirm(`Delete "${idea.hook}"?`)) void changeIdea(`/api/ideas/${idea.id}`, 'DELETE'); } }, 'Delete')));
+}
+
+function ideasView() {
+  const head = pageHeader('Ideas', 'What to make next, ranked by your own results');
+  if (!ideaData) {
+    if (!ideaError) void loadIdeas();
+    return h('div', { class: 'view' }, head, h('p', { class: ideaError ? 'notice warn' : 'loading' }, ideaError ?? 'Loading…'));
+  }
+  const { ideas, posts, shows } = ideaData;
+  const open = ideas.filter((i) => !i.post);
+  const used = ideas.filter((i) => i.post);
+  /** @param {'world' | 'hook' | 'note'} name @param {string} label @param {Record<string, unknown>} attrs */
+  const field = (name, label, attrs) => h('label', { class: 'field' }, h('span', {}, label), h('input', { name, value: ideaDraft[name], autocomplete: 'off', ...attrs,
+    oninput: (/** @type {Event} */ e) => { if (e.target instanceof HTMLInputElement) ideaDraft[name] = e.target.value; } }));
+  return h('div', { class: 'view' }, head,
+    ideaError ? h('p', { class: 'notice warn' }, ideaError) : null,
+    h('section', { class: 'panel' },
+      h('div', { class: 'panel-head' }, h('h2', {}, 'Add an idea')),
+      h('form', { class: 'panel-body idea-form', onsubmit: async (/** @type {Event} */ e) => {
+        e.preventDefault();
+        if (await changeIdea('/api/ideas', 'POST', { ...ideaDraft })) {
+          Object.assign(ideaDraft, { world: '', hook: '', note: '' });
+          render();
+        }
+      } },
+        field('world', 'Show', { list: 'idea-shows', maxlength: 60, placeholder: 'Naruto' }),
+        h('datalist', { id: 'idea-shows' }, ...shows.map((w) => h('option', { value: w }))),
+        field('hook', 'Hook', { required: true, maxlength: 120, placeholder: 'A 90-Year Lie' }),
+        field('note', 'Note (optional)', { maxlength: 300 }),
+        h('button', { class: 'btn primary', type: 'submit' }, 'Add'))),
+    h('section', { class: 'panel' },
+      h('div', { class: 'panel-head' }, h('h2', {}, 'Suggestions'), h('span', { class: 'hint' }, 'OmniRoute sees your show names and past hooks. Only ideas you keep are saved.'),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn', disabled: ideaAsking, onclick: () => { void askForIdeas(); } }, ideaAsking ? 'Asking… this can take minutes' : 'Suggest ideas')),
+      ideaSuggestions.length ? h('ul', { class: 'idea-list' }, ...ideaSuggestions.map((x) => h('li', {},
+        h('div', { class: 'idea-main' }, ideaTitle(x)),
+        h('div', { class: 'idea-actions' },
+          h('button', { class: 'btn', onclick: async () => {
+            if (await changeIdea('/api/ideas', 'POST', { ...x, source: 'omniroute' })) {
+              ideaSuggestions = ideaSuggestions.filter((o) => o !== x);
+              render();
+            }
+          } }, 'Keep'),
+          h('button', { class: 'btn quiet', onclick: () => { ideaSuggestions = ideaSuggestions.filter((o) => o !== x); render(); } }, 'Skip'))))) : null),
+    h('section', { class: 'panel' },
+      h('div', { class: 'panel-head' }, h('h2', {}, 'Backlog'), h('span', { class: 'hint' }, 'Best bets first')),
+      open.length ? h('ol', { class: 'idea-list' }, ...open.map((i) => ideaItem(i, posts))) : h('div', { class: 'panel-body muted' }, 'No ideas yet.')),
+    used.length ? h('section', { class: 'panel' },
+      h('div', { class: 'panel-head' }, h('h2', {}, 'Used')),
+      h('ul', { class: 'idea-list' }, ...used.map((i) => ideaItem(i, posts)))) : null,
+    h('p', { class: 'chart-note' }, '1.00× is your usual at the same age. Most shows have only a few videos, so treat the order as a hint, not a prediction.'));
+}
+
+window.addEventListener('hashchange', () => { if (location.hash === '#/ideas' && (ideaData || ideaError)) void loadIdeas(); });
+
 // ---------- Comments ----------
 
 /** @typedef {{ platform: 'youtube' | 'instagram' | 'facebook', id: string, parent_id: string | null, post_title: string | null, author: string | null, text: string, created_at: string, url: string | null, mine: number, seen: number }} CommentRow */
@@ -2187,6 +2320,7 @@ function render() {
     if (tt) return ttDetail(tt);
     if (hash === '#/post') return postView();
     if (hash === '#/insights') return insightsView();
+    if (hash === '#/ideas') return ideasView();
     if (hash === '#/comments') return commentsView();
     if (hash === '#/monitor') return monitorView(u);
     if (hash === '#/calendar') return calendarView(u);
@@ -2194,6 +2328,17 @@ function render() {
     return analyticsView(u);
   };
 
+  // A redraw replaces the form you may be typing in, so put the cursor back.
+  const typing = document.activeElement;
+  if (typing instanceof HTMLInputElement && typing.closest('.idea-form')) {
+    const { name, selectionStart, selectionEnd } = typing;
+    queueMicrotask(() => {
+      const again = document.querySelector(`.idea-form input[name="${name}"]`);
+      if (!(again instanceof HTMLInputElement)) return;
+      again.focus();
+      again.setSelectionRange(selectionStart, selectionEnd);
+    });
+  }
   app.replaceChildren(
     h('div', { class: 'shell' },
       sidebar(u),

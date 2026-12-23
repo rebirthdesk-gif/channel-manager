@@ -71,12 +71,12 @@ export function numbersMatch(text: string, facts: readonly string[]): boolean {
   return numbers(text).every((n) => known.has(n));
 }
 
-function askOmniRoute(prompt: string): Promise<string | null> {
+export function askOmniRoute(prompt: string): Promise<string | null> {
   const script = process.env.OMNIROUTE_ASK || join(homedir(), 'omniroute-claude', 'ask.ps1');
   if (process.platform !== 'win32' || !existsSync(script)) return Promise.resolve(null);
   return new Promise((resolve) => {
     execFile('powershell', ['-NoProfile', '-File', script, prompt], { timeout: 240_000, windowsHide: true }, (err, out) => {
-      if (err) console.log(`[report] OmniRoute did not answer (${err.killed ? 'timed out' : `exit ${err.code}`})`);
+      if (err) console.log(`[omniroute] did not answer (${err.killed ? 'timed out' : `exit ${err.code}`})`);
       resolve(err ? null : out.trim() || null);
     });
   });
