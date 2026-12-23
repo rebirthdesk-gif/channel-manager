@@ -130,6 +130,12 @@ Each platform needs one extra permission, and then you reconnect that account on
 
 The full token permission list for Graph API Explorer: `pages_show_list`, `pages_read_engagement`, `pages_read_user_content`, `pages_manage_posts`, `read_insights`, `instagram_basic`, `instagram_manage_insights`, `instagram_content_publish`.
 
+## Comments (optional)
+
+The Comments page reads new comments every hour. Instagram and Facebook need nothing new. YouTube needs one more permission, so channels connected before 23 Dec 2026 must reconnect: **+ Add account → Connect with Google**, pick the same channel and allow every item. Google has no read-only permission for comments; the one it asks for (`youtube.force-ssl`) also covers managing videos, but this app only reads comments with it. Scheduled posts are not affected.
+
+Instagram hides commenters' names unless your token also has `instagram_manage_comments`.
+
 ## 7. Install it as an app (optional)
 
 In Chrome or Edge, with the dashboard open, click the install icon in the address bar (or *⋮ → Install Channel Manager*). It then opens in its own window like a normal app.

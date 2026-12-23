@@ -1,3 +1,4 @@
+import { unseenComments } from './comments.ts';
 import { db, localDay } from './db.ts';
 import { FB_FINAL_AFTER_DAYS } from './facebook.ts';
 import { int, str } from './json.ts';
@@ -63,6 +64,7 @@ export function dashboard(): Record<string, unknown> {
 
   return {
     problems: openProblems(),
+    unseen_comments: unseenComments(),
     final_through: ptDay(-ANALYTICS_FINAL_AFTER_DAYS),
     ig_final_through: localDay(-IG_FINAL_AFTER_DAYS),
     instagram: instagramAccounts(since),

@@ -331,6 +331,32 @@ CREATE TABLE IF NOT EXISTS weekly_reports (
 );
 `);
 
+// Comment inbox (comments.ts). seen = shown to you and marked read; your own comments start as seen.
+db.exec(`
+CREATE TABLE IF NOT EXISTS comments (
+  platform   TEXT NOT NULL,
+  id         TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  parent_id  TEXT,
+  post       TEXT NOT NULL,
+  post_title TEXT,
+  author     TEXT,
+  text       TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  url        TEXT,
+  mine       INTEGER NOT NULL,
+  seen       INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (platform, id)
+);
+CREATE TABLE IF NOT EXISTS comment_sync (
+  platform   TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  last_ok    TEXT,
+  error      TEXT,
+  PRIMARY KEY (platform, account_id)
+);
+`);
+
 function addColumn(table: string, column: string, type: string): void {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
 }

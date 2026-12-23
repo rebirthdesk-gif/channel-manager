@@ -7,6 +7,8 @@ const SCOPES = [
   'https://www.googleapis.com/auth/yt-analytics.readonly',
   // Phase 3: lets Channel Manager upload videos you approve. Existing channels must reconnect once to grant it.
   'https://www.googleapis.com/auth/youtube.upload',
+  // Google offers no read-only permission for comments; this app only ever reads them.
+  'https://www.googleapis.com/auth/youtube.force-ssl',
 ];
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const redirectUri = `${env.baseUrl}/oauth/callback`;

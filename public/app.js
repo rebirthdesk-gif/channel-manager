@@ -16,7 +16,7 @@
 /** @typedef {{ id: string, title: string | null, cover: string | null, share_url: string | null, duration: number | null, created_at: string, views: number, likes: number, comments: number, shares: number, snapshot_day: string, tracked_since: string, views_gained: number }} TtVideo */
 /** @typedef {{ id: string, display_name: string, username: string | null, avatar: string | null, last_synced_at: string | null, last_error: string | null, followers: number | null, following: number | null, likes: number | null, video_count: number | null, snapshot_day: string | null, daily: TtDaily[], snapshots: { day: string, followers: number }[], videos: TtVideo[], alerts: AlertRow[] }} TtAccount */
 /** @typedef {{ target_id: number, post_id: number, platform: 'youtube' | 'instagram' | 'facebook' | 'tiktok', title: string, problem: string }} Problem */
-/** @typedef {{ problems?: Problem[], final_through: string, ig_final_through: string, fb_final_through: string, channels: Channel[], instagram: IgAccount[], facebook: FbPage[], tiktok_enabled: boolean, tiktok: TtAccount[] }} Dashboard */
+/** @typedef {{ problems?: Problem[], unseen_comments?: number, final_through: string, ig_final_through: string, fb_final_through: string, channels: Channel[], instagram: IgAccount[], facebook: FbPage[], tiktok_enabled: boolean, tiktok: TtAccount[] }} Dashboard */
 
 const app = document.getElementById('app');
 
@@ -1067,13 +1067,14 @@ let calMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 /** @type {string | null} */
 let calSelected = null;
 
-/** @param {'chart' | 'pulse' | 'calendar' | 'plus' | 'bulb'} name */
+/** @param {'chart' | 'pulse' | 'calendar' | 'plus' | 'bulb' | 'chat'} name */
 function icon(name) {
   const paths = {
     chart: 'M3 13l4-4 3 3 6-6M3 17h14',
     pulse: 'M2 10h4l2-5 4 10 2-5h4',
     calendar: 'M4 5h12v12H4zM4 9h12M8 3v4M12 3v4',
     plus: 'M10 4v12M4 10h12',
+    chat: 'M4 4h12v9H9l-4 3v-3H4z',
     bulb: 'M7.5 13.5a5 5 0 1 1 5 0V15h-5zM8.5 17.5h3',
   };
   return s('svg', { viewBox: '0 0 20 20', width: 18, height: 18, class: 'nav-icon', 'aria-hidden': 'true' },
@@ -1083,13 +1084,14 @@ function icon(name) {
 /** @param {Unified[]} u */
 function sidebar(u) {
   const route = location.hash || '#/analytics';
-  /** @param {string} href @param {string} label @param {'chart' | 'pulse' | 'calendar' | 'plus' | 'bulb'} ic */
-  const item = (href, label, ic) => h('a', { class: `nav-item${route === href ? ' active' : ''}`, href, 'aria-current': route === href ? 'page' : null }, icon(ic), label);
+  /** @param {string} href @param {string} label @param {'chart' | 'pulse' | 'calendar' | 'plus' | 'bulb' | 'chat'} ic @param {number} [count] */
+  const item = (href, label, ic, count = 0) => h('a', { class: `nav-item${route === href ? ' active' : ''}`, href, 'aria-current': route === href ? 'page' : null }, icon(ic), label, count ? h('span', { class: 'badge alert', title: `${count} unread` }, String(count)) : null);
   return h('nav', { class: 'sidebar', 'aria-label': 'Main' },
     h('a', { class: 'brand', href: '#/analytics' }, h('img', { src: '/icon.svg', alt: '' }), h('span', {}, 'Channel Manager')),
     h('div', { class: 'nav-group' },
       item('#/analytics', 'Analytics', 'chart'),
       item('#/insights', 'Insights', 'bulb'),
+      item('#/comments', 'Comments', 'chat', data?.unseen_comments ?? 0),
       item('#/monitor', 'Monitor', 'pulse'),
       item('#/calendar', 'Calendar', 'calendar'),
       item('#/post', 'Post', 'plus'),
@@ -1873,6 +1875,73 @@ function insightsView() {
 
 window.addEventListener('hashchange', () => { if (location.hash === '#/insights' && (insightData || insightError)) void loadInsights(); });
 
+// ---------- Comments ----------
+
+/** @typedef {{ platform: 'youtube' | 'instagram' | 'facebook', id: string, parent_id: string | null, post_title: string | null, author: string | null, text: string, created_at: string, url: string | null, mine: number, seen: number }} CommentRow */
+/** @type {{ comments: CommentRow[], errors: { platform: 'youtube' | 'instagram' | 'facebook', error: string }[] } | null} */
+let commentData = null;
+/** @type {string | null} */
+let commentError = null;
+let commentBusy = false;
+
+/** @param {boolean} [check] ask the platforms now instead of showing what is stored */
+async function loadComments(check = false) {
+  if (commentBusy) return;
+  commentBusy = true;
+  if (check) render();
+  try {
+    const res = await (check ? fetch('/api/comments/check', { method: 'POST' }) : fetch('/api/comments'));
+    if (!res.ok) throw new Error(await errorText(res));
+    commentData = await res.json();
+    commentError = null;
+  } catch (err) {
+    commentError = err instanceof Error ? err.message : String(err);
+  }
+  commentBusy = false;
+  if (location.hash === '#/comments') render();
+}
+
+async function markCommentsRead() {
+  const keys = (commentData?.comments ?? []).filter((c) => !c.seen).map((c) => `${c.platform}:${c.id}`);
+  const res = await fetch('/api/comments/seen', { method: 'POST', body: JSON.stringify({ keys }) });
+  if (!res.ok) notice = { text: await errorText(res), warn: true };
+  await loadComments();
+  await load();
+}
+
+/** @param {CommentRow} c */
+function commentItem(c) {
+  const label = PLATFORM[c.platform].label;
+  const who = c.mine ? 'You' : c.author ?? `${label} user`;
+  return h('li', { class: c.seen ? '' : 'unseen' },
+    h('span', { class: `dot s-${PLATFORM[c.platform].cls}`, 'aria-hidden': 'true' }),
+    h('div', { class: 'comment-main' },
+      h('div', {}, h('strong', {}, who), h('span', { class: 'cell-note' }, ` ${c.parent_id ? 'replied' : 'commented'} on ${label} · ${new Date(c.created_at).toLocaleString()}${c.seen ? '' : ' · New'}`)),
+      h('div', { class: 'comment-text' }, c.text),
+      c.post_title ? h('div', { class: 'cell-note' }, c.post_title) : null),
+    c.url && !c.mine ? h('a', { class: 'btn', href: c.url, target: '_blank', rel: 'noopener' }, `Reply on ${label} ↗`) : null);
+}
+
+function commentsView() {
+  const head = pageHeader('Comments', 'New comments on your videos · checked every hour');
+  if (!commentData) {
+    if (!commentError) void loadComments();
+    return h('div', { class: 'view' }, head, h('p', { class: commentError ? 'notice warn' : 'loading' }, commentError ?? 'Loading…'));
+  }
+  const { comments, errors } = commentData;
+  return h('div', { class: 'view' }, head,
+    commentError ? h('p', { class: 'notice warn' }, commentError) : null,
+    ...errors.map((e) => h('div', { class: 'notice warn' }, `${PLATFORM[e.platform].label}: ${e.error}`)),
+    h('section', { class: 'panel' },
+      h('div', { class: 'panel-head' }, h('h2', {}, 'Inbox'), h('span', { class: 'hint' }, 'Newest first. Replies open on the platform.'),
+        h('div', { class: 'spacer' }),
+        comments.some((c) => !c.seen) ? h('button', { class: 'btn quiet', onclick: () => { void markCommentsRead(); } }, 'Mark all read') : null,
+        h('button', { class: 'btn', disabled: commentBusy, onclick: () => { void loadComments(true); } }, commentBusy ? 'Checking…' : 'Check now')),
+      comments.length ? h('ul', { class: 'comment-list' }, ...comments.map(commentItem)) : h('div', { class: 'panel-body muted' }, 'No comments yet.')));
+}
+
+window.addEventListener('hashchange', () => { if (location.hash === '#/comments' && (commentData || commentError)) void loadComments(); });
+
 // ---------- charts (hand-rolled SVG; no chart library) ----------
 
 /** Round up to 1, 2, 2.5 or 5 × 10^n. @param {number} v */
@@ -2118,6 +2187,7 @@ function render() {
     if (tt) return ttDetail(tt);
     if (hash === '#/post') return postView();
     if (hash === '#/insights') return insightsView();
+    if (hash === '#/comments') return commentsView();
     if (hash === '#/monitor') return monitorView(u);
     if (hash === '#/calendar') return calendarView(u);
     if (hash === '#/accounts') return h('div', { class: 'view' }, pageHeader('Accounts'), overview(d));
@@ -2137,7 +2207,7 @@ function render() {
 }
 
 // Monitor keeps itself current: reload the dashboard data every 5 minutes while the tab is visible.
-window.setInterval(() => { if (!document.hidden && data && !syncing) void load(); }, 5 * 60_000);
+window.setInterval(() => { if (!document.hidden && data && !syncing) void load(); if (!document.hidden && location.hash === '#/comments') void loadComments(); }, 5 * 60_000);
 
 // One-time messages from the OAuth redirect.
 const params = new URLSearchParams(location.search);

@@ -5,6 +5,7 @@ import {
   dashboard, markAlertsSeen, markFbAlertsSeen, markIgAlertsSeen, markTtAlertsSeen,
   removeChannel, removeFbPage, removeIgAccount, removeTtAccount,
 } from './dashboard.ts';
+import { checkComments, inbox, markCommentsSeen } from './comments.ts';
 import { connectFacebook } from './facebook.ts';
 import { finishTikTokLogin, tiktokAuthUrl } from './tiktok.ts';
 import { approvePost, createDraft, deleteDraft, listPosts, postTargets, queueStats, retryPost, startPostWorker } from './posting.ts';
@@ -13,7 +14,7 @@ import { authUrl, cacheAccessToken, consumeState, exchangeCode } from './google.
 import { connectInstagram } from './instagram.ts';
 import { checkPosts, dismissProblem, openProblems } from './livecheck.ts';
 import { insights, retentionCurve } from './insights.ts';
-import { isRecord } from './json.ts';
+import { isRecord, rec } from './json.ts';
 import { tiktokCreatorInfo } from './publishers.ts';
 import { latestReport, reportDue, writeReport } from './report.ts';
 import { sampleRecent } from './samples.ts';
@@ -86,6 +87,7 @@ async function handleOAuthCallback(res: ServerResponse, url: URL): Promise<void>
   cacheAccessToken(tokens.refreshToken, tokens);
   saveChannel(await fetchMyChannel(tokens.accessToken), tokens.refreshToken);
   syncAll().catch((err: unknown) => console.error('[sync] crashed', err)); // first sync runs in the background; the dashboard shows progress
+  checkComments().catch((err: unknown) => console.error('[comments]', err));
   redirect(res, '/?connected=1');
 }
 
@@ -134,6 +136,17 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     } catch (err) {
       return json(res, 400, { error: err instanceof Error ? err.message : String(err) });
     }
+  }
+  if (method === 'GET' && path === '/api/comments') return json(res, 200, inbox());
+  if (method === 'POST' && path === '/api/comments/check') {
+    await checkComments();
+    return json(res, 200, inbox());
+  }
+  if (method === 'POST' && path === '/api/comments/seen') {
+    const { keys } = rec(await readJson(req, 100_000));
+    if (!Array.isArray(keys)) return json(res, 400, { error: 'keys must be a list' });
+    markCommentsSeen(keys.filter((k) => typeof k === 'string'));
+    return json(res, 200, { ok: true });
   }
   const dismissRoute = /^\/api\/post-targets\/(\d+)\/dismiss$/.exec(path);
   if (method === 'POST' && dismissRoute?.[1]) return json(res, dismissProblem(Number(dismissRoute[1])) ? 200 : 404, { ok: true });
@@ -254,6 +267,7 @@ server.listen(env.port, env.host, () => {
 function hourly(): void {
   scheduledSync();
   sampleRecent().catch((err: unknown) => console.error('[sample]', err));
+  checkComments().catch((err: unknown) => console.error('[comments]', err));
   if (!needsSync()) weeklyReport();
 }
 

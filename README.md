@@ -10,6 +10,7 @@ Channel Manager is free, self-hosted software for creators. You run it on your o
   - Facebook Pages: daily views, engagements, follows, and your latest posts.
   - TikTok: followers, likes and video count, plus views, likes, comments and shares for your latest videos.
 - Insights: each Short scored against your others at the same age, what the good ones share, YouTube retention curves, Instagram skip rates, and a weekly report. The report can be written by a local script (`OMNIROUTE_ASK` in `.env`); without one it lists the numbers.
+- Comments: new comments from YouTube, Instagram and Facebook in one read-only inbox, with links to reply.
 - Posting: every post starts as a draft and nothing uploads until you approve it. Missing files and duplicate videos are stopped first.
 - Scheduled posts, sent from your PC while it is running.
 
