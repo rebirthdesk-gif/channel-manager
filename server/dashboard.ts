@@ -2,6 +2,7 @@ import { db, localDay } from './db.ts';
 import { FB_FINAL_AFTER_DAYS } from './facebook.ts';
 import { int, str } from './json.ts';
 import { IG_FINAL_AFTER_DAYS } from './instagram.ts';
+import { openProblems } from './livecheck.ts';
 import { estimateRecentViews, ptDay } from './performance.ts';
 import { loadPoints } from './samples.ts';
 import { ANALYTICS_FINAL_AFTER_DAYS } from './sync.ts';
@@ -61,6 +62,7 @@ export function dashboard(): Record<string, unknown> {
   );
 
   return {
+    problems: openProblems(),
     final_through: ptDay(-ANALYTICS_FINAL_AFTER_DAYS),
     ig_final_through: localDay(-IG_FINAL_AFTER_DAYS),
     instagram: instagramAccounts(since),

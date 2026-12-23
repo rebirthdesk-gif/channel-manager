@@ -11,6 +11,7 @@ import { approvePost, createDraft, deleteDraft, listPosts, postTargets, queueSta
 import { env, rootDir } from './env.ts';
 import { authUrl, cacheAccessToken, consumeState, exchangeCode } from './google.ts';
 import { connectInstagram } from './instagram.ts';
+import { checkPosts, dismissProblem, openProblems } from './livecheck.ts';
 import { insights, retentionCurve } from './insights.ts';
 import { isRecord } from './json.ts';
 import { tiktokCreatorInfo } from './publishers.ts';
@@ -115,7 +116,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   }
   // ---- Publishing (phase 3). Drafts are created by the UI or by Claude; a person approves before anything uploads.
   const postRoute = /^\/api\/posts\/(\d+)(\/approve|\/retry)?$/.exec(path);
-  if (method === 'GET' && path === '/api/health') return json(res, 200, { ok: true, uptime_s: Math.round(process.uptime()), queue: queueStats() });
+  if (method === 'GET' && path === '/api/health') return json(res, 200, { ok: true, uptime_s: Math.round(process.uptime()), queue: queueStats(), problems: openProblems().length });
   if (method === 'GET' && path === '/api/post-targets') return json(res, 200, postTargets());
   if (method === 'GET' && path === '/api/tiktok/creator-info') {
     const accountId = url.searchParams.get('account_id');
@@ -134,6 +135,8 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
       return json(res, 400, { error: err instanceof Error ? err.message : String(err) });
     }
   }
+  const dismissRoute = /^\/api\/post-targets\/(\d+)\/dismiss$/.exec(path);
+  if (method === 'POST' && dismissRoute?.[1]) return json(res, dismissProblem(Number(dismissRoute[1])) ? 200 : 404, { ok: true });
   if (postRoute?.[1]) {
     const id = Number(postRoute[1]);
     if (method === 'POST' && postRoute[2] === '/approve') {
@@ -243,6 +246,9 @@ server.listen(env.port, env.host, () => {
   hourly();
   setInterval(hourly, 60 * 60_000);
   startPostWorker();
+  const check = (): void => { checkPosts().catch((err: unknown) => console.error('[check]', err)); };
+  check();
+  setInterval(check, 5 * 60_000);
 });
 
 function hourly(): void {

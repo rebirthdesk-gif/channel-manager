@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node server/main.ts",
     "check": "tsc",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "prepare": "git config core.hooksPath .githooks"
   },
   "devDependencies": {
     "@types/node": "24.19.4",

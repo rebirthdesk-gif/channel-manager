@@ -338,6 +338,10 @@ addColumn('videos', 'privacy', 'TEXT');
 addColumn('videos', 'duration_sec', 'REAL');
 addColumn('ig_media_snapshots', 'avg_watch_ms', 'INTEGER');
 addColumn('ig_media_snapshots', 'skip_rate', 'REAL');
+// Added 23 Dec 2026: what livecheck.ts found out. dismissed = the problem text the user already hid.
+addColumn('post_targets', 'checked_at', 'TEXT');
+addColumn('post_targets', 'problem', 'TEXT');
+addColumn('post_targets', 'dismissed', 'TEXT');
 
 // Databases created before post_targets.options existed.
 if (!db.prepare('PRAGMA table_info(post_targets)').all().some((c) => c.name === 'options')) {

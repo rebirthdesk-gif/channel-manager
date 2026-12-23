@@ -15,7 +15,8 @@
 /** @typedef {{ day: string, views: number, span: number, followers: number | null, followerChange: number | null }} TtDaily */
 /** @typedef {{ id: string, title: string | null, cover: string | null, share_url: string | null, duration: number | null, created_at: string, views: number, likes: number, comments: number, shares: number, snapshot_day: string, tracked_since: string, views_gained: number }} TtVideo */
 /** @typedef {{ id: string, display_name: string, username: string | null, avatar: string | null, last_synced_at: string | null, last_error: string | null, followers: number | null, following: number | null, likes: number | null, video_count: number | null, snapshot_day: string | null, daily: TtDaily[], snapshots: { day: string, followers: number }[], videos: TtVideo[], alerts: AlertRow[] }} TtAccount */
-/** @typedef {{ final_through: string, ig_final_through: string, fb_final_through: string, channels: Channel[], instagram: IgAccount[], facebook: FbPage[], tiktok_enabled: boolean, tiktok: TtAccount[] }} Dashboard */
+/** @typedef {{ target_id: number, post_id: number, platform: 'youtube' | 'instagram' | 'facebook' | 'tiktok', title: string, problem: string }} Problem */
+/** @typedef {{ problems?: Problem[], final_through: string, ig_final_through: string, fb_final_through: string, channels: Channel[], instagram: IgAccount[], facebook: FbPage[], tiktok_enabled: boolean, tiktok: TtAccount[] }} Dashboard */
 
 const app = document.getElementById('app');
 
@@ -2071,6 +2072,22 @@ function subsChart(daily) {
 
 // ---------- shell ----------
 
+/** Posts that are missing, late or failed. @param {Problem[]} problems */
+function problemBanner(problems) {
+  if (problems.length === 0) return null;
+  return h('section', { class: 'notice warn problems', role: 'alert' },
+    h('strong', {}, problems.length === 1 ? '1 post needs attention' : `${problems.length} posts need attention`),
+    ...problems.slice(0, 5).map((p) => h('div', { class: 'problem' },
+      h('span', {}, `${PLATFORM[p.platform].label}, post ${p.post_id}: ${p.title}. ${p.problem}`),
+      h('button', { class: 'btn quiet', onclick: async () => {
+        const res = await fetch(`/api/post-targets/${p.target_id}/dismiss`, { method: 'POST' });
+        if (!res.ok) notice = { text: await errorText(res), warn: true };
+        await load();
+      } }, 'Dismiss'))),
+    problems.length > 5 ? h('div', {}, `And ${problems.length - 5} more.`) : null,
+    location.hash === '#/post' ? null : h('a', { href: '#/post' }, 'Open Post'));
+}
+
 function render() {
   if (!app) return;
   if (!data) {
@@ -2111,6 +2128,7 @@ function render() {
     h('div', { class: 'shell' },
       sidebar(u),
       h('main', { class: 'content' },
+        problemBanner(d.problems ?? []),
         notice ? h('div', { class: `notice ${notice.warn ? 'warn' : ''}` }, notice.text) : null,
         view(),
       ),

@@ -135,7 +135,7 @@ export function deleteDraft(id: number): boolean {
 }
 
 export async function listPosts(): Promise<Record<string, unknown>[]> {
-  const targets = db.prepare('SELECT id, platform, account_id, privacy, options, status, remote_id, url, error, attempts, updated_at FROM post_targets WHERE post_id = ? ORDER BY id');
+  const targets = db.prepare('SELECT id, platform, account_id, privacy, options, status, remote_id, url, error, attempts, updated_at, checked_at, problem FROM post_targets WHERE post_id = ? ORDER BY id');
   return Promise.all(db.prepare('SELECT * FROM posts ORDER BY id DESC LIMIT 100').all().map(async (p) => ({
     ...p,
     warnings: await checkPost(int(p.id)),
@@ -202,11 +202,6 @@ let working = false;
 async function workOnce(): Promise<void> {
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
-  // A natively scheduled target goes live on the platform at its time; mirror that here.
-  db.prepare(
-    `UPDATE post_targets SET status = 'published', updated_at = datetime('now')
-     WHERE status = 'scheduled' AND post_id IN (SELECT id FROM posts WHERE scheduled_at <= ?)`,
-  ).run(nowIso);
   requeueFailed(now);
   // Due now, or early when the platform will hold the video until scheduled_at (see schedule.ts).
   const next = db.prepare(

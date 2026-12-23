@@ -16,6 +16,6 @@
     "checkJs": true,
     "skipLibCheck": true
   },
-  "include": ["server", "test", "public"],
+  "include": ["server", "scripts", "test", "public"],
   "exclude": ["public/sw.js"]
 }
